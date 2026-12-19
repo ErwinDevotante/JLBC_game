@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="tl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jesus the Living Bread Church · Host</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%AD%90%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="host">
+<div id="root"></div>
+<div id="fx" aria-hidden="true"></div>
+<canvas id="confetti" hidden></canvas>
+<div class="ctl" id="ctl"></div>
+<script src="/ws-client.js"></script>
+<script src="/common.js"></script>
+<script src="/sfx.js"></script>
+<script>
+(function () {
+  'use strict';
+  var h = PaskoUI.h, parol = PaskoUI.parol, SFX = window.PaskoSFX;
+  var root = document.getElementById('root');
+  var fx = document.getElementById('fx');
+  var ctl = document.getElementById('ctl');
+  var params = new URLSearchParams(location.search);
+  var key = params.get('key') || sessionStorage.getItem('pasko.hostKey') || '';
+  var S = null, offset = 0, lastSig = null, cfg = null, authed = false, authError = false;
+  var prevPhase = null, prevPlayerCount = 0, lastTickSec = -1;
+  var socket = io({ reconnectionDelayMax: 3000 });
+
+  fetch('/api/config').then(function (r) { return r.json(); }).then(function (c) { cfg = c; lastSig = null; render(); }).catch(function () {});
+
+  socket.on('connect', function () { if (key) hello(); else render(); });
+  socket.on('disconnect', function () { authed = false; lastSig = null; render(); });
+
+  function hello() {
+    socket.emit('host:hello', { key: key }, function (res) {
+      authed = !!(res && res.ok);
+      authError = !authed;
+      if (authed) {
+        try { sessionStorage.setItem('pasko.hostKey', key); } catch (e) {}
+      }
+      lastSig = null;
+      render();
+    });
+  }
+
+  socket.on('state', function (st) {
+    if (authed && st.phase === 'lobby' && st.players.length > prevPlayerCount && prevPlayerCount > 0) {
+      SFX.join();
+    }
+    prevPlayerCount = st.players.length;
+    if (authed && prevPhase && prevPhase !== st.phase) {
+      if (st.phase === 'intro') SFX.round();
+      else if (st.phase === 'reveal') SFX.reveal();
+      else if (st.phase === 'final') SFX.final();
+    }
+    prevPhase = st.phase;
+    S = st;
+    offset = st.serverNow - Date.now();
+    if (st.branding && st.branding.title) document.title = st.branding.title + ' · Host';
+    render();
+  });
+
+  socket.on('react', function (r) {
+    if (!authed || !r || !r.emoji) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (fx.childElementCount > 24) fx.firstElementChild.remove();
+    var left = 8 + Math.random() * 84;
+    var el = h('div', { class: 'float-react', style: 'left:' + left + '%' },
+      h('span', { class: 'em' }, r.emoji),
+      r.name ? h('span', { class: 'nm' }, r.name) : null);
+    fx.append(el);
+    setTimeout(function () { el.remove(); }, 3300);
+  });
+
+  function sorted() { return S.players.slice().sort(function (a, b) { return b.score - a.score || a.name.localeCompare(b.name); }); }
+  function labelOf(id) {
+    var o = S.q.options.filter(function (x) { return x.id === id; })[0];
+    return o ? (o.emoji ? o.emoji + ' ' : '') + o.label : '';
+  }
+  function nowRem() { return S.deadline ? Math.max(0, S.deadline - (Date.now() + offset)) : 0; }
+  function brand() { return (S && S.branding) || { title: 'Jesus the Living Bread Church', subtitle: 'Christmas Fellowship' }; }
+
+  function sigOf() {
+    if (!authed) return 'noauth|' + authError + '|' + (S ? '1' : '0');
+    if (!S) return 'wait';
+    var q = S.q, r = S.round, b = brand();
+    switch (S.phase) {
+      case 'lobby': return 'lobby|' + b.title + '|' + b.subtitle + '|' + (cfg ? cfg.playerUrl : '') + '|' + S.players.map(function (p) { return p.pid + p.name + p.emoji + p.connected; }).join(',');
+      case 'test': return 'test|' + S.players.map(function (p) { return p.pid + p.connected + p.answered; }).join(',') + '|' + JSON.stringify(S.counts);
+      case 'intro': return 'intro|' + r.n + '|' + r.title;
+      case 'ask': return 'ask|' + r.n + '|' + q.i + '|' + q.text;
+      case 'reveal': return 'reveal|' + r.n + '|' + q.i;
+      case 'board': return 'board|' + r.n + '|' + S.players.map(function (p) { return p.pid + ':' + p.score + ':' + p.streak; }).join(',');
+      case 'final': return 'final|' + S.players.map(function (p) { return p.pid + ':' + p.score; }).join(',');
+    }
+    return S.phase;
+  }
+
+  function render() {
+    var sig = sigOf();
+    if (sig !== lastSig) {
+      lastSig = sig;
+      var v;
+      if (!authed) v = viewAuth();
+      else if (!S) v = h('div', { class: 'intro' }, h('p', { class: 'blurb' }, 'Kumokonekta…'));
+      else {
+        switch (S.phase) {
+          case 'lobby': v = viewLobby(); break;
+          case 'test': v = viewTest(); break;
+          case 'intro': v = viewIntro(); break;
+          case 'ask': v = viewAsk(); break;
+          case 'reveal': v = viewReveal(); break;
+          case 'board': v = viewBoard(); break;
+          case 'final': v = viewFinal(); break;
+          default: v = h('div');
+        }
+      }
+      root.replaceChildren(v);
+      confetti(S && S.phase === 'final' && authed);
+    }
+    renderCtl();
+    tick();
+  }
+
+  function viewAuth() {
+    var input = h('input', { class: 'input', type: 'password', placeholder: 'Host key', value: key, 'aria-label': 'Host key', style: 'max-width:320px' });
+    return h('div', { class: 'stage' },
+      h('div', { class: 'intro' }, parol(), h('h1', null, 'Host screen'),
+        h('p', { class: 'blurb' }, authError ? 'Mali ang host key. Subukan ulit.' : 'Ilagay ang host key.'),
+        h('form', {
+          style: 'display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap',
+          onsubmit: function (e) { e.preventDefault(); key = input.value; hello(); }
+        }, input, h('button', { class: 'btn', type: 'submit' }, 'Pumasok'))));
+  }
+
+  function viewLobby() {
+    var b = brand();
+    var url = cfg ? cfg.playerUrl : '';
+    var qr = url ? h('div', { class: 'qrcard' }, h('img', { src: '/qr.svg?u=' + encodeURIComponent(url), alt: 'QR code para sumali' })) : h('div', { class: 'qrcard' });
+    var chips = S.players.map(function (p) {
+      return h('span', { class: 'pchip' + (p.connected ? '' : ' off') }, p.emoji + ' ' + p.name,
+        h('button', { class: 'x', type: 'button', title: 'Alisin sa lobby', onclick: function () { if (confirm('Alisin si ' + p.name + ' sa lobby?')) socket.emit('host:kick', { pid: p.pid }); } }, '×'));
+    });
+    return h('div', { class: 'stage' },
+      h('div', { class: 'lobby' },
+        h('div', { class: 'lobby-left' },
+          parol(), h('div', { class: 'logo' }, b.title), h('div', { class: 'tag' }, b.subtitle),
+          qr,
+          h('div', { class: 'url' }, url.replace(/^https?:\/\//, '').replace(/\/$/, '') || '…'),
+          h('ol', { class: 'how' }, h('li', null, 'I-scan ang QR code gamit ang camera'), h('li', null, 'Ilagay ang pangalan at avatar mo'), h('li', null, 'Hintayin ang simula'))),
+        h('div', { class: 'lobby-right' },
+          h('div', { class: 'count' }, S.players.length + ' ', h('small', null, S.players.length === 1 ? 'ang nasa lobby' : 'na ang nasa lobby')),
+          h('div', { class: 'pgrid' }, chips))));
+  }
+
+  function viewTest() {
+    var q = S.q;
+    var total = S.players.length;
+    var ok = S.players.filter(function (p) { return p.answered; }).length;
+    var max = Math.max(1, Math.max.apply(null, q.options.map(function (o) { return S.counts[o.id] || 0; })));
+    var bars = q.options.map(function (o, i) {
+      var c = S.counts[o.id] || 0;
+      return h('div', { class: 'ocard c' + i },
+        h('div', { class: 'bar', style: 'width:' + (c / max * 100) + '%' }),
+        h('span', { class: 'badge' }, 'ABCD'[i]), h('span', { class: 'label' }, o.label), h('div', { class: 'cnt' }, String(c)));
+    });
+    var chips = S.players.map(function (p) {
+      return h('span', { class: 'pchip' + (p.answered ? ' ok' : '') + (p.connected ? '' : ' off') }, (p.answered ? '✓ ' : '… ') + p.emoji + ' ' + p.name);
+    });
+    return h('div', { class: 'stage' },
+      h('div', { class: 'hdr' }, h('span', { class: 'rchip' }, 'TEST ROUND · Walang puntos'), h('span', { class: 'pts' }, ok + ' / ' + total + ' ✓ nakakonekta')),
+      h('div', { class: 'qtext' }, q.text),
+      h('div', { class: 'grid', style: 'flex:none;height:30vh' }, bars),
+      h('div', { class: 'pgrid' }, chips));
+  }
+
+  function viewIntro() {
+    var r = S.round;
+    return h('div', { class: 'stage' }, h('div', { class: 'intro' },
+      parol(), h('div', { class: 'rn' }, 'ROUND ' + r.n), h('h1', null, r.title), h('div', { class: 'tag' }, r.sub),
+      h('p', { class: 'blurb' }, r.blurb), h('div', { class: 'meta' }, '⭐ ' + r.points + ' Stars bawat match · ' + r.total + ' tanong')));
+  }
+
+  function header(extra) {
+    return h('div', { class: 'hdr' },
+      h('span', { class: 'rchip' }, 'Round ' + S.round.n + ' · ' + S.round.title + ' · Tanong ' + (S.q.i + 1) + ' sa ' + S.q.total),
+      extra || null,
+      h('span', { class: 'pts' }, '⭐ ' + S.q.points));
+  }
+  function vipBadge() { return S.q.vipName ? h('span', { class: 'rchip' }, '🌟 Spotlight: ' + S.q.vipName) : null; }
+
+  function optionCards(rv) {
+    var total = rv ? Math.max(1, rv.totalAnswers) : 1;
+    return h('div', { class: 'grid' }, S.q.options.map(function (o, i) {
+      var cls = 'ocard c' + i;
+      var kids = [h('span', { class: 'badge' }, 'ABCD'[i]), h('span', { class: 'label' }, (o.emoji ? o.emoji + ' ' : '') + o.label)];
+      var bar = null;
+      if (rv) {
+        var c = rv.counts[o.id] || 0;
+        cls += rv.winners.indexOf(o.id) !== -1 ? ' win' : ' dim';
+        bar = h('div', { class: 'bar', style: 'width:0%', 'data-w': String(c / total * 100) });
+        kids.push(h('div', { class: 'cnt' }, String(c), h('small', null, Math.round(c / total * 100) + '%')));
+      }
+      return h('div', { class: cls }, bar, kids);
+    }));
+  }
+
+  function viewAsk() {
+    return h('div', { class: 'stage' },
+      header(vipBadge()),
+      h('div', { class: 'qtext' }, S.q.text),
+      optionCards(null),
+      h('div', { class: 'foot' },
+        h('div', { class: 'timer' }, h('div', { class: 'timer-fill' })),
+        h('div', { class: 'secs' }, ''),
+        h('div', { class: 'answered', id: 'answeredTxt' }, '')));
+  }
+
+  function viewReveal() {
+    var rv = S.reveal, q = S.q;
+    var winners = rv.winners.map(labelOf).join(' at ');
+    var line;
+    if (!rv.winners.length) line = h('div', { class: 'summary' }, 'Walang sumagot sa tanong na ito 😅');
+    else if (q.mode === 'vip') line = h('div', { class: 'summary' }, 'Ang sagot ni ', h('b', null, q.vipName), ': ', h('b', null, winners), ' · ', rv.awarded + ' ang tama! +' + q.points + ' ⭐');
+    else line = h('div', { class: 'summary' }, (rv.winners.length > 1 ? 'Tabla: ' : 'Pinakamarami: '), h('b', null, winners), ' · ', rv.awarded + ' ang nakakuha ng +' + q.points + ' ⭐');
+    var view = h('div', { class: 'stage' },
+      header(vipBadge()),
+      h('div', { class: 'qtext' }, q.text),
+      optionCards(rv),
+      line,
+      h('div', { class: 'foot' }, h('div', { class: 'timer' }, h('div', { class: 'timer-fill' })), h('div', { class: 'secs' }, '')));
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        view.querySelectorAll('.bar[data-w]').forEach(function (b) { b.style.width = b.getAttribute('data-w') + '%'; });
+      });
+    });
+    return view;
+  }
+
+  function ranks(list) {
+    return list.map(function (p) { return { p: p, rank: 1 + list.filter(function (x) { return x.score > p.score; }).length }; });
+  }
+
+  function viewBoard() {
+    var list = ranks(sorted());
+    var max = Math.max(1, list.length ? list[0].p.score : 1);
+    var shown = list.slice(0, 10);
+    var rows = shown.map(function (e) {
+      return h('div', { class: 'row' },
+        h('div', { class: 'fill', style: 'width:' + (e.p.score / max * 100) + '%' }),
+        h('span', { class: 'rk' }, String(e.rank)),
+        h('span', { class: 'nm' }, e.p.emoji + ' ' + e.p.name, e.p.streak >= 2 ? [' ', h('span', { class: 'streak' }, '🔥 ' + e.p.streak + 'x')] : null),
+        h('span', { class: 'gn' }, e.p.gain ? '+' + e.p.gain : ''),
+        h('span', { class: 'sc' }, e.p.score + ' ⭐'));
+    });
+    return h('div', { class: 'stage' }, h('div', { class: 'board' },
+      h('h1', null, 'Standings · Pagkatapos ng Round ' + S.round.n), rows,
+      list.length > 10 ? h('div', { class: 'more' }, 'at ' + (list.length - 10) + ' pa na naglalaro 👏') : null));
+  }
+
+  function viewFinal() {
+    var groups = [];
+    sorted().forEach(function (p) {
+      var g = groups[groups.length - 1];
+      if (g && g.score === p.score) g.items.push(p); else groups.push({ score: p.score, items: [p] });
+    });
+    function pod(idx, cls, medal) {
+      var g = groups[idx];
+      return h('div', { class: 'pod ' + cls },
+        g ? g.items.map(function (p) { return h('div', null, h('div', { class: 'who' }, p.emoji + ' ' + p.name), h('div', { class: 'ps' }, p.score + ' ⭐')); }) : null,
+        h('div', { class: 'blk' }, medal));
+    }
+    var awardsEl = (S.awards && S.awards.length)
+      ? h('div', { class: 'awards' }, S.awards.map(function (a) {
+          return h('div', { class: 'award' },
+            h('div', { class: 'aw-title' }, a.icon + ' ' + a.title),
+            h('div', { class: 'aw-who' }, a.winners.join(' & ')),
+            h('div', { class: 'aw-det' }, a.detail));
+        }))
+      : null;
+    var rest = [];
+    groups.slice(3).forEach(function (g) { rest = rest.concat(g.items); });
+    return h('div', { class: 'stage' }, h('div', { class: 'final' },
+      h('h1', null, 'Maligayang Pasko! 🎄'),
+      h('div', { class: 'podium' }, pod(1, 'p2', '🥈'), pod(0, 'p1', '🥇'), pod(2, 'p3', '🥉')),
+      awardsEl,
+      rest.length ? h('div', { class: 'rest' }, 'Salamat din kina ' + rest.map(function (p) { return p.name; }).join(', ') + '!') : null));
+  }
+
+  function tick() {
+    if (!S || !authed) return;
+    var fill = document.querySelector('.timer-fill');
+    var secs = document.querySelector('.secs');
+    if (fill) {
+      if (S.paused || !S.deadline) { if (secs) secs.textContent = '⏸'; lastTickSec = -1; }
+      else {
+        var rem = nowRem();
+        var sec = Math.ceil(rem / 1000);
+        fill.style.width = (S.timerTotal ? Math.min(100, rem / S.timerTotal * 100) : 0) + '%';
+        fill.classList.toggle('low', S.phase === 'ask' && rem < 5000);
+        if (secs) secs.textContent = sec + 's';
+        if (S.phase === 'ask' && sec <= 5 && sec > 0 && sec !== lastTickSec) {
+          lastTickSec = sec;
+          SFX.tick(sec <= 2);
+        }
+      }
+    }
+    var at = document.getElementById('answeredTxt');
+    if (at) at.textContent = S.answeredCount + ' / ' + S.connectedCount + ' nakasagot';
+  }
+  setInterval(tick, 250);
+
+  function nextLabel() {
+    switch (S.phase) {
+      case 'lobby': return '▶ Simulan ang Test Round';
+      case 'test': return '▶ Simulan ang Round 1';
+      case 'intro': return '▶ Simulan ang round';
+      case 'ask': return '⏭ Ipakita ang sagot';
+      case 'reveal': return '⏭ Susunod';
+      case 'board': return '▶ Susunod na round';
+      case 'final': return null;
+    }
+    return null;
+  }
+
+  var ctlSig = '';
+  function renderCtl(force) {
+    if (!authed || !S) { ctl.replaceChildren(); ctlSig = ''; return; }
+    var sig = S.phase + '|' + S.paused + '|' + SFX.isMuted() + '|' + S.vip.ready.join() + '|' + (cfg && cfg.isLocal);
+    if (!force && sig === ctlSig) return;
+    ctlSig = sig;
+    var kids = [];
+    var label = nextLabel();
+    if (label) kids.push(h('button', { class: 'btn', type: 'button', onclick: function () { socket.emit('host:next'); } }, label));
+    if (S.phase === 'ask' || S.phase === 'reveal') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:pause'); } }, S.paused ? '▶ Ituloy' : '⏸ I-pause'));
+    kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (S.phase === 'lobby' || confirm('Ibalik sa lobby at i-zero ang lahat ng score?')) socket.emit('host:reset'); } }, S.phase === 'final' ? '↻ Maglaro ulit' : '↻ Ulitin'));
+    kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { SFX.toggle(); renderCtl(true); } }, SFX.isMuted() ? '🔇 Sound Off' : '🔊 Sound On'));
+    kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: toggleFs }, '⛶ Fullscreen'));
+    kids.push(h('a', { class: 'btn ghost', href: '/admin?key=' + encodeURIComponent(key), target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '⚙️ Edit Game'));
+    if (S.phase === 'lobby') {
+      if (S.vip.ready.length) kids.push(h('span', { class: 'info' }, 'VIP handa: ' + S.vip.ready.join(', ')));
+      else kids.push(h('span', { class: 'warn' }, 'Walang VIP · '), h('a', { href: '/vip?key=' + encodeURIComponent(key), target: '_blank', rel: 'noopener' }, 'I-set ang VIP'));
+    }
+    kids.push(h('span', { class: 'info' }, 'Space = next · P = pause · M = sound'));
+    ctl.replaceChildren.apply(ctl, kids);
+  }
+
+  function toggleFs() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+  }
+  document.addEventListener('keydown', function (e) {
+    if (!authed || !S || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+    if (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowRight') {
+      if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
+      e.preventDefault(); socket.emit('host:next');
+    } else if (e.key === 'p' || e.key === 'P') socket.emit('host:pause');
+    else if (e.key === 'f' || e.key === 'F') toggleFs();
+    else if (e.key === 'm' || e.key === 'M') { SFX.toggle(); renderCtl(true); }
+  });
+
+  var idleTimer;
+  function wakeCtl() {
+    document.body.classList.remove('idle');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(function () { if (authed) document.body.classList.add('idle'); }, 3500);
+  }
+  ['mousemove', 'keydown', 'touchstart', 'click'].forEach(function (ev) { document.addEventListener(ev, wakeCtl, { passive: true }); });
+  wakeCtl();
+
+  var cv = document.getElementById('confetti'), raf = null;
+  function confetti(on) {
+    if (!on) { cv.hidden = true; if (raf) cancelAnimationFrame(raf); raf = null; return; }
+    if (raf || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    cv.hidden = false;
+    var ctx = cv.getContext('2d');
+    function size() { cv.width = innerWidth; cv.height = innerHeight; }
+    size(); addEventListener('resize', size);
+    var colors = ['#ffc83d', '#d62839', '#1f8a4c', '#1c7ed6', '#fff3d1'];
+    var bits = [];
+    for (var i = 0; i < 140; i++) bits.push({ x: Math.random() * cv.width, y: -Math.random() * cv.height, w: 8 + Math.random() * 8, v: 2 + Math.random() * 3, r: Math.random() * 6, s: (Math.random() - 0.5) * 0.2, c: colors[i % colors.length] });
+    (function frame() {
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      bits.forEach(function (b) {
+        b.y += b.v; b.r += b.s; b.x += Math.sin(b.r) * 1.2;
+        if (b.y > cv.height + 20) { b.y = -20; b.x = Math.random() * cv.width; }
+        ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.r); ctx.fillStyle = b.c; ctx.fillRect(-b.w / 2, -b.w / 4, b.w, b.w / 2); ctx.restore();
+      });
+      raf = requestAnimationFrame(frame);
+    })();
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

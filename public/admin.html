@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="tl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1b3a">
+<title>Jesus the Living Bread Church · Live Editor</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9A%99%EF%B8%8F%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin">
+<main id="app" class="wrap"></main>
+<div id="savebar" class="savebar" hidden></div>
+<script src="/common.js"></script>
+<script>
+(function () {
+  'use strict';
+  var h = PaskoUI.h, parol = PaskoUI.parol;
+  var app = document.getElementById('app');
+  var savebar = document.getElementById('savebar');
+  var params = new URLSearchParams(location.search);
+  var key = params.get('key') || sessionStorage.getItem('pasko.hostKey') || '';
+  var content = null;
+  var vipInfo = null;
+  var tab = 'settings'; // settings | test | r1 | r2 | r3
+  var dirty = false;
+  var saving = false;
+  var statusMsg = '';
+  var errMsg = '';
+
+  function toast(msg) {
+    var t = h('div', { class: 'toast', role: 'status' }, msg);
+    document.body.append(t);
+    setTimeout(function () { t.remove(); }, 2800);
+  }
+
+  function load() {
+    errMsg = '';
+    fetch('/api/admin/content?key=' + encodeURIComponent(key))
+      .then(function (r) {
+        if (r.status === 401) { errMsg = 'Mali ang host key. Subukan ulit.'; content = null; render(); return null; }
+        return r.json();
+      })
+      .then(function (d) {
+        if (!d || !d.ok) return;
+        try { sessionStorage.setItem('pasko.hostKey', key); } catch (e) {}
+        content = d.content;
+        vipInfo = d.vip;
+        dirty = false;
+        render();
+      })
+      .catch(function () { errMsg = 'Hindi makakonekta sa server.'; render(); });
+  }
+
+  function saveAll() {
+    if (saving || !content) return;
+    saving = true;
+    statusMsg = 'Sine-save…';
+    renderSavebar();
+    fetch('/api/admin/content', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: key, content: content })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        saving = false;
+        if (d && d.ok) {
+          content = d.content;
+          dirty = false;
+          statusMsg = '✓ Live na ang mga pagbabago!';
+          toast('✓ Na-save na sa Cloudflare! Live na agad.');
+          render();
+        } else {
+          statusMsg = (d && d.error) || 'Hindi na-save.';
+          renderSavebar();
+        }
+      })
+      .catch(function () { saving = false; statusMsg = 'Error habang sine-save.'; renderSavebar(); });
+  }
+
+  function resetDefaults() {
+    if (!confirm('Ibalik lahat ng tanong at settings sa original defaults?')) return;
+    fetch('/api/admin/reset-content', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: key })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d && d.ok) {
+          content = d.content;
+          dirty = false;
+          toast('✓ Naibalik na sa default questions!');
+          render();
+        }
+      });
+  }
+
+  function markDirty() {
+    dirty = true;
+    statusMsg = 'May mga pagbabago pang hindi naka-save';
+    renderSavebar();
+  }
+
+  function copyLink(path, label) {
+    var url = location.origin + path;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () { toast('✓ Na-copy ang ' + label + ' link!'); });
+    } else {
+      prompt('I-copy ang link:', url);
+    }
+  }
+
+  function exportJson() {
+    var blob = new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'jtlb-christmas-fellowship-questions.json';
+    a.click();
+  }
+
+  function importJson() {
+    var inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.json,application/json';
+    inp.onchange = function () {
+      var f = inp.files && inp.files[0];
+      if (!f) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        try {
+          content = JSON.parse(String(reader.result || '{}'));
+          markDirty();
+          render();
+          toast('Na-load ang JSON. Pindutin ang Save para maging live.');
+        } catch (e) {
+          toast('Invalid JSON file.');
+        }
+      };
+      reader.readAsText(f);
+    };
+    inp.click();
+  }
+
+  function renderAuth() {
+    savebar.hidden = true;
+    var input = h('input', { class: 'input', type: 'password', placeholder: 'Host key', value: key });
+    app.replaceChildren(
+      h('div', { class: 'center' }, parol('parol-sm'), h('h1', null, 'Live Game Editor'), h('p', { class: 'sub' }, 'I-edit ang mga tanong at settings nang hindi na kailangan ng GitHub.')),
+      h('form', {
+        class: 'card col',
+        onsubmit: function (e) { e.preventDefault(); key = input.value; load(); }
+      },
+        h('p', { class: 'lead' }, 'Ilagay ang Host Key para mag-edit.'),
+        input,
+        errMsg ? h('p', { class: 'err' }, errMsg) : null,
+        h('button', { class: 'btn', type: 'submit' }, 'Buksan ang Editor')));
+  }
+
+  function fieldText(label, val, onChange, multiline) {
+    var el = multiline
+      ? h('textarea', { rows: 2, oninput: function (e) { onChange(e.target.value); markDirty(); } }, val || '')
+      : h('input', { type: 'text', value: val || '', oninput: function (e) { onChange(e.target.value); markDirty(); } });
+    return h('div', { class: 'field' }, h('label', null, label), el);
+  }
+
+  function fieldNum(label, val, min, max, onChange) {
+    return h('div', { class: 'field' },
+      h('label', null, label),
+      h('input', {
+        type: 'number', min: min, max: max, value: String(val),
+        oninput: function (e) { onChange(Number(e.target.value)); markDirty(); }
+      }));
+  }
+
+  function viewSettings() {
+    var b = content.branding;
+    var s = content.settings;
+    var vipPath = '/vip?key=' + encodeURIComponent(key);
+    var hostPath = '/host?key=' + encodeURIComponent(key);
+    var vipReadyCount = vipInfo ? vipInfo.readyCount : 0;
+
+    return h('div', { class: 'col' },
+      h('div', { class: 'card col' },
+        h('h2', null, '🔗 Quick Party Links'),
+        h('p', { class: 'sub' }, 'VIP handa: ' + vipReadyCount + ' / ' + s.vipSlots + ' · I-send ang VIP link sa Pastor/Elders para sila mismo ang sumagot.'),
+        h('div', { class: 'admin-links' },
+          h('a', { class: 'btn sm', href: hostPath, target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '📺 Buksan ang Host Screen'),
+          h('a', { class: 'btn sm ghost', href: vipPath, target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '🌟 Buksan ang VIP Setup'),
+          h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { copyLink(vipPath, 'VIP'); } }, '📋 Copy VIP Link'),
+          h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { copyLink('/', 'Player'); } }, '📋 Copy Player Link'))),
+      h('div', { class: 'card col' },
+        h('h2', null, '🎄 Event Title & Timers'),
+        h('div', { class: 'field-grid' },
+          fieldText('Title ng Laro', b.title, function (v) { b.title = v; }),
+          fieldText('Subtitle / Event Name', b.subtitle, function (v) { b.subtitle = v; }),
+          fieldNum('Oras bawat tanong (seconds)', s.questionSeconds, 5, 120, function (v) { s.questionSeconds = v; }),
+          fieldNum('Oras ng answer reveal (seconds)', s.revealSeconds, 3, 30, function (v) { s.revealSeconds = v; }),
+          fieldNum('Max players sa lobby', s.maxPlayers, 4, 200, function (v) { s.maxPlayers = v; }),
+          fieldNum('Streak Bonus ⭐ (0 = off, hal. 25)', s.streakBonus, 0, 200, function (v) { s.streakBonus = v; }))),
+      h('div', { class: 'card col' },
+        h('h2', null, '💾 Backup & Reset'),
+        h('p', { class: 'sub' }, 'Pwede kang mag-export ng sarili mong question pack o bumalik sa original defaults.'),
+        h('div', { class: 'admin-links' },
+          h('button', { class: 'btn sm ghost', type: 'button', onclick: exportJson }, '⬇️ Export JSON'),
+          h('button', { class: 'btn sm ghost', type: 'button', onclick: importJson }, '⬆️ Import JSON'),
+          h('button', { class: 'btn sm danger', type: 'button', onclick: resetDefaults }, '↺ Reset sa Defaults'))));
+  }
+
+  function viewTestEditor() {
+    var t = content.test;
+    return h('div', { class: 'card col' },
+      h('h2', null, '🧪 Test Round (Practice)'),
+      fieldText('Tanong', t.text, function (v) { t.text = v; }, true),
+      h('div', { class: 'opt-grid' }, t.options.map(function (o, i) {
+        return h('div', { class: 'opt-in c' + i },
+          h('span', { class: 'b' }, 'ABCD'[i]),
+          h('input', { type: 'text', value: o.label, oninput: function (e) { o.label = e.target.value; markDirty(); } }));
+      })));
+  }
+
+  function viewRoundEditor(rn) {
+    var R = content.rounds[rn];
+    var isR3 = rn === 3;
+
+    var qCards = R.questions.map(function (q, idx) {
+      return h('div', { class: 'qcard' },
+        h('div', { class: 'qcard-hdr' },
+          h('b', null, 'Tanong #' + (idx + 1)),
+          R.questions.length > 1
+            ? h('button', {
+                class: 'btn sm ghost', type: 'button',
+                onclick: function () { R.questions.splice(idx, 1); markDirty(); render(); }
+              }, '🗑️ Alisin')
+            : null),
+        fieldText(rn === 2 ? 'Tanong (gamitin ang {VIP} para sa pangalan)' : 'Tanong', q.text, function (v) { q.text = v; }, true),
+        !isR3
+          ? h('div', { class: 'opt-grid' }, q.options.map(function (o, i) {
+              return h('div', { class: 'opt-in c' + i },
+                h('span', { class: 'b' }, 'ABCD'[i]),
+                h('input', { type: 'text', value: o.label, oninput: function (e) { o.label = e.target.value; markDirty(); } }));
+            }))
+          : h('p', { class: 'sub' }, '4 random na pangalan mula sa lobby ang lalabas dito.'));
+    });
+
+    function addQuestion() {
+      var id = 'r' + rn + 'q' + (Date.now().toString(36).slice(-4));
+      if (isR3) R.questions.push({ id: id, text: 'Sino sa kanila ang…' });
+      else R.questions.push({
+        id: id,
+        text: rn === 2 ? 'Bagong tanong tungkol kay {VIP}…' : 'Bagong tanong…',
+        options: [
+          { id: 'a', label: 'Sagot A' },
+          { id: 'b', label: 'Sagot B' },
+          { id: 'c', label: 'Sagot C' },
+          { id: 'd', label: 'Sagot D' }
+        ]
+      });
+      markDirty();
+      render();
+    }
+
+    return h('div', { class: 'col' },
+      h('div', { class: 'card col' },
+        h('h2', null, 'Round ' + rn + ' Details'),
+        h('div', { class: 'field-grid' },
+          fieldText('Round Title', R.title, function (v) { R.title = v; }),
+          fieldText('Subtitle', R.sub, function (v) { R.sub = v; }),
+          fieldNum('Points bawat match (⭐)', R.points, 10, 1000, function (v) { R.points = v; })),
+        fieldText('Instructions / Blurb', R.blurb, function (v) { R.blurb = v; }, true)),
+      qCards,
+      h('button', { class: 'btn ghost', type: 'button', onclick: addQuestion }, '+ Magdagdag ng Tanong'));
+  }
+
+  function renderSavebar() {
+    if (!content) { savebar.hidden = true; return; }
+    savebar.hidden = false;
+    savebar.replaceChildren(
+      h('span', { class: dirty ? 'warn' : 'okmsg' }, statusMsg || (dirty ? 'May hindi pa naka-save' : '✓ Naka-sync sa Cloudflare')),
+      h('button', { class: 'btn sm', type: 'button', disabled: saving, onclick: saveAll }, saving ? 'Sine-save…' : '💾 Save Live Changes'));
+  }
+
+  function render() {
+    if (!content) return renderAuth();
+    var tabs = [
+      ['settings', '⚙️ Settings & Links'],
+      ['test', '🧪 Test'],
+      ['r1', '1️⃣ Round 1 (' + content.rounds[1].questions.length + ')'],
+      ['r2', '2️⃣ Round 2 VIP (' + content.rounds[2].questions.length + ')'],
+      ['r3', '3️⃣ Round 3 (' + content.rounds[3].questions.length + ')']
+    ];
+    var body;
+    if (tab === 'settings') body = viewSettings();
+    else if (tab === 'test') body = viewTestEditor();
+    else if (tab === 'r1') body = viewRoundEditor(1);
+    else if (tab === 'r2') body = viewRoundEditor(2);
+    else body = viewRoundEditor(3);
+
+    app.replaceChildren(
+      h('div', { class: 'admin-hdr' },
+        h('div', null, h('h1', null, '⚙️ Live Game Editor'), h('p', { class: 'sub' }, 'I-edit dito at mag-Save — live agad sa Cloudflare, walang GitHub edit!')),
+        h('a', { class: 'btn sm ghost', href: '/host?key=' + encodeURIComponent(key), style: 'text-decoration:none' }, '← Balik sa Host')),
+      h('div', { class: 'tabs' }, tabs.map(function (t) {
+        return h('button', { class: 'tab' + (tab === t[0] ? ' on' : ''), type: 'button', onclick: function () { tab = t[0]; render(); } }, t[1]);
+      })),
+      body);
+    renderSavebar();
+  }
+
+  if (key) load();
+  else renderAuth();
+})();
+</script>
+</body>
+</html>

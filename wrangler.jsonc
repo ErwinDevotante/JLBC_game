@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pasko-game",
+  "main": "src/index.js",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PASKO_ROOM",
+        "class_name": "PaskoRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["PaskoRoom"]
+    }
+  ],
+  "vars": {
+    "QUESTION_SECONDS": "20",
+    "REVEAL_SECONDS": "8"
+  }
+}

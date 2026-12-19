@@ -1,0 +1,18 @@
+{
+  "name": "pasko-game-cloudflare",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Church Christmas party game hosted on Cloudflare Workers + Durable Objects.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test/simulate.mjs"
+  },
+  "dependencies": {
+    "uqr": "^0.1.3"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
