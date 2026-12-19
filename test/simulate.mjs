@@ -30,7 +30,7 @@ async function main() {
   // 2. Leaders API using separate leaderKey (and legacy /api/vip alias)
   const leadMeta = await getJson(room, `/api/leaders?key=${leaderKey}`);
   assert.equal(leadMeta.status, 200);
-  assert.equal(leadMeta.body.slots.length, 4);
+  assert.equal(leadMeta.body.slots.length, 5);
 
   const answers = {};
   for (const q of leadMeta.body.questions) answers[q.id] = q.options[0].id;
@@ -56,7 +56,7 @@ async function main() {
   for (let i = 0; i < 20; i++) {
     const ws = await openWs(room);
     const ack = await sendEv(room, ws, 'join', {
-      name: `Member ${i + 1}`,
+      name: ['Roland', 'Jorenz', 'Femy', 'Ian', 'Mercy'][i] || `Member ${i + 1}`,
       emoji: EMOJIS[i % EMOJIS.length]
     });
     assert.equal(ack.ok, true);
@@ -84,13 +84,27 @@ async function main() {
 
   // Play all questions until final
   let steps = 0;
+  let leaderPicksSeen = 0;
   while (lastState(host).phase !== 'final' && steps < 120) {
     steps++;
     const st = lastState(host);
-    if (st.phase === 'ask') {
-      // Simulate players answering (first 5 always pick option 0 for streak test)
+    if (st.phase === 'leader_pick') {
+      leaderPicksSeen++;
+      const leaderP = players.find((p) => {
+        const ps = lastState(p.ws);
+        return ps && ps.isSpotlightLeader;
+      });
+      assert.ok(leaderP, `Expected a detected spotlight leader for ${st.q.leaderName}`);
+      const lAck = await sendEv(room, leaderP.ws, 'answer', { optionId: st.q.options[0].id });
+      assert.equal(lAck.ok, true);
+      assert.equal(lAck.leaderLocked, true);
+      assert.equal(lastState(host).phase, 'ask');
+    } else if (st.phase === 'ask') {
+      // Simulate crowd answering (first 5 always pick option 0 for streak test)
       const opts = st.q.options;
       for (let i = 0; i < players.length; i++) {
+        const ps = lastState(players[i].ws);
+        if (st.q.mode === 'leader' && ps && ps.isSpotlightLeader) continue;
         const pick = opts[i < 5 ? 0 : i % opts.length].id;
         await sendEv(room, players[i].ws, 'answer', { optionId: pick });
       }
@@ -102,6 +116,7 @@ async function main() {
       await sendEv(room, host, 'host:next', {}, false);
     }
   }
+  assert.equal(leaderPicksSeen, 6, 'All 6 Round 2 questions should prompt detected leaders live');
 
   const finalSt = lastState(host);
   assert.equal(finalSt.phase, 'final');
@@ -114,7 +129,7 @@ async function main() {
   assert.equal(room.game.phase, 'final');
   assert.equal(room.players.size, 20);
 
-  console.log('✅ All JTLB Christmas Fellowship v3.0 simulation tests passed!');
+  console.log('✅ All JTLB Christmas Fellowship v3.4 simulation tests passed!');
 }
 
 main().catch((e) => {

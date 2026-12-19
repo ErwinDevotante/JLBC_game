@@ -1,11 +1,11 @@
-/* Lightweight native WebSocket client with pong watchdog for JTLB Christmas Fellowship on Cloudflare Workers. */
+/* Lightweight native WebSocket client with stale-socket isolation, pong watchdog, ack timeout, and instant wake reconnect. */
 (function () {
   'use strict';
 
   function io(opts) {
     opts = opts || {};
     var maxDelay = opts.reconnectionDelayMax || 3000;
-    var delay = 500;
+    var delay = 400;
     var listeners = {};
     var pendingAcks = {};
     var ackSeq = 0;
@@ -28,88 +28,146 @@
       if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
     }
 
-    function scheduleReconnect() {
-      if (closed || reconnectTimer) return;
+    function flushPending(errMsg) {
+      var pending = pendingAcks;
+      pendingAcks = {};
+      Object.keys(pending).forEach(function (id) {
+        var entry = pending[id];
+        if (entry && entry.timer) clearTimeout(entry.timer);
+        if (entry && typeof entry.cb === 'function') {
+          try { entry.cb({ ok: false, error: errMsg || 'Connection lost. Retrying…', offline: true }); } catch (e) {}
+        }
+      });
+    }
+
+    function scheduleReconnect(immediate) {
+      if (closed) return;
+      if (immediate && reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (reconnectTimer) return;
+      var wait = immediate ? 50 : delay;
       reconnectTimer = setTimeout(function () {
         reconnectTimer = null;
         connect();
-      }, delay);
-      delay = Math.min(maxDelay, Math.round(delay * 1.6));
+      }, wait);
+      if (!immediate) delay = Math.min(maxDelay, Math.round(delay * 1.55));
     }
 
     function connect() {
       if (closed) return;
+      // Cleanly detach any previous socket so its late close event can never poison the new connection
+      if (ws) {
+        var prev = ws;
+        ws = null;
+        try { prev.close(); } catch (e) {}
+      }
+      stopTimers();
+
       var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       var url = proto + '//' + location.host + '/ws';
+      var sock;
       try {
-        ws = new WebSocket(url);
+        sock = new WebSocket(url);
       } catch (e) {
         fire('connect_error', e);
-        scheduleReconnect();
+        scheduleReconnect(false);
         return;
       }
 
+      ws = sock;
       var opened = false;
 
-      ws.addEventListener('open', function () {
+      sock.addEventListener('open', function () {
+        if (sock !== ws) return;
         opened = true;
-        delay = 500;
+        delay = 400;
         stopTimers();
         pingTimer = setInterval(function () {
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            try {
-              ws.send('ping');
-              if (pongTimer) clearTimeout(pongTimer);
-              pongTimer = setTimeout(function () {
-                // Half-open mobile socket watchdog: force reconnect if no pong in 10s
-                try { if (ws) ws.close(); } catch (e) {}
-              }, 10000);
-            } catch (e) {}
-          }
+          if (sock !== ws || sock.readyState !== WebSocket.OPEN) return;
+          try {
+            sock.send('ping');
+            if (pongTimer) clearTimeout(pongTimer);
+            pongTimer = setTimeout(function () {
+              if (sock !== ws) return;
+              // Half-open mobile/Wi-Fi socket watchdog: force reconnect if no response in 10s
+              try { sock.close(); } catch (e) {}
+            }, 10000);
+          } catch (e) {}
         }, 25000);
         fire('connect');
       });
 
-      ws.addEventListener('message', function (ev) {
+      sock.addEventListener('message', function (ev) {
+        if (sock !== ws) return;
         if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
         if (ev.data === 'pong') return;
         var msg;
         try { msg = JSON.parse(ev.data); } catch (e) { return; }
         if (msg.ackId != null) {
-          var cb = pendingAcks[msg.ackId];
-          if (cb) {
+          var entry = pendingAcks[msg.ackId];
+          if (entry) {
             delete pendingAcks[msg.ackId];
-            try { cb(msg.data); } catch (e) { console.error(e); }
+            if (entry.timer) clearTimeout(entry.timer);
+            try { entry.cb(msg.data); } catch (e) { console.error(e); }
           }
           return;
         }
         if (msg.ev) fire(msg.ev, msg.data);
       });
 
-      ws.addEventListener('error', function () {
+      sock.addEventListener('error', function () {
+        if (sock !== ws) return;
         if (!opened) fire('connect_error');
       });
 
-      ws.addEventListener('close', function () {
+      sock.addEventListener('close', function () {
+        if (sock !== ws) return;
+        ws = null;
         stopTimers();
-        var pending = pendingAcks;
-        pendingAcks = {};
-        Object.keys(pending).forEach(function (id) {
-          try { pending[id]({ ok: false, error: 'Connection lost. Retrying…', offline: true }); } catch (e) {}
-        });
+        flushPending('Connection lost. Retrying…');
         if (opened) fire('disconnect');
         else fire('connect_error');
-        scheduleReconnect();
+        scheduleReconnect(false);
       });
     }
+
+    // Instantly recover when phone wakes from sleep or Wi-Fi comes back online
+    window.addEventListener('online', function () {
+      if (!closed && (!ws || ws.readyState !== WebSocket.OPEN)) {
+        delay = 400;
+        scheduleReconnect(true);
+      }
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && !closed) {
+        if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+          delay = 400;
+          scheduleReconnect(true);
+        } else if (ws.readyState === WebSocket.OPEN) {
+          // Probe socket health right away when returning to tab
+          try { ws.send('ping'); } catch (e) {}
+        }
+      }
+    });
 
     connect();
 
     return {
       isConnected: function () { return !!(ws && ws.readyState === WebSocket.OPEN); },
+      forceReconnect: function () {
+        if (closed) return;
+        delay = 400;
+        connect();
+      },
       on: function (ev, fn) {
         if (!listeners[ev]) listeners[ev] = [];
         listeners[ev].push(fn);
+        // If already connected when listener attaches, fire immediately so UI never misses initial connect
+        if (ev === 'connect' && ws && ws.readyState === WebSocket.OPEN) {
+          try { fn(); } catch (e) { console.error(e); }
+        }
         return this;
       },
       emit: function (ev, data, ack) {
@@ -123,12 +181,22 @@
         if (typeof ack === 'function') {
           var id = ++ackSeq;
           payload.ackId = id;
-          pendingAcks[id] = ack;
+          var timer = setTimeout(function () {
+            var entry = pendingAcks[id];
+            if (entry) {
+              delete pendingAcks[id];
+              try { entry.cb({ ok: false, error: 'Server timeout. Try again.', offline: true }); } catch (e) {}
+            }
+          }, 12000);
+          pendingAcks[id] = { cb: ack, timer: timer };
         }
         try {
           ws.send(JSON.stringify(payload));
         } catch (e) {
-          if (payload.ackId) delete pendingAcks[payload.ackId];
+          if (payload.ackId && pendingAcks[payload.ackId]) {
+            clearTimeout(pendingAcks[payload.ackId].timer);
+            delete pendingAcks[payload.ackId];
+          }
           if (typeof ack === 'function') ack({ ok: false, error: 'Could not send.', offline: true });
         }
         return this;
@@ -136,8 +204,9 @@
       close: function () {
         closed = true;
         stopTimers();
-        if (reconnectTimer) clearTimeout(reconnectTimer);
-        if (ws) ws.close();
+        flushPending('Closed');
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        if (ws) { try { ws.close(); } catch (e) {} ws = null; }
       }
     };
   }

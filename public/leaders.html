@@ -4,20 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5c1018">
-<title>Leaders Setup · Jesus the Living Bread Church</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f8be00'/%3E%3Ccircle cx='32' cy='32' r='24' fill='%2312486b'/%3E%3Crect x='29' y='14' width='6' height='34' rx='1' fill='%236b3410'/%3E%3Crect x='19' y='22' width='26' height='6' rx='1' fill='%236b3410'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/style.css">
+<title>Leaders Setup · JLBC Christian Fellowship (Jesus The Living Bread Church)</title>
+<link rel="icon" type="image/png" href="/favicon.png?v=3.5">
+<link rel="stylesheet" href="/style.css?v=3.5">
 </head>
 <body class="player vip">
 <main id="app" class="wrap"></main>
-<script src="/common.js"></script>
+<script src="/common.js?v=3.5"></script>
 <script>
 (function () {
   'use strict';
   var h = PaskoUI.h, emblem = PaskoUI.emblem;
   var app = document.getElementById('app');
   var params = new URLSearchParams(location.search);
-  var key = params.get('key') || sessionStorage.getItem('jtlb.leaderKey') || '';
+  var key = params.get('key') || PaskoUI.safeGet(sessionStorage, 'jtlb.leaderKey') || '';
   var data = null, slot = Number(params.get('slot')) || 1, msg = '', msgOk = false, authErr = '';
   var draft = {};
 

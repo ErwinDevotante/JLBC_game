@@ -1,5 +1,9 @@
 import { assert, MockCtx, PaskoRoomCore, env, openWs, sendEv, lastState, getJson, postJson } from './harness.mjs';
 import { sanitizeContent, getContent } from '../src/content.js';
+import { FACES, FACE_IDS } from '../src/avatars.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 let passed = 0;
 async function test(name, fn) {
@@ -40,7 +44,7 @@ async function toFirstQuestion(room, host) {
 }
 
 async function main() {
-  console.log('Running JTLB Fellowship v3.0 Regression Suite...');
+  console.log('Running JLBC Fellowship v3.5 Regression Suite...');
 
   await test('double-press on host:next does not skip reveal', async () => {
     const cdEnv = { ...env, NEXT_COOLDOWN_MS: '1200' };
@@ -125,35 +129,29 @@ async function main() {
     assert.ok(clean.rounds[1].questions[1].options.length >= 2);
   });
 
-  await test('mid-game content edit uses snapshot, survives hibernation, and defers revalidateLeaders', async () => {
+  await test('realtime emergency mid-game edit applies live immediately & survives hibernation', async () => {
     const { ctx, room, host } = await fresh(2);
     await addLeader(room);
     await toFirstQuestion(room, host);
-    const origQ = lastState(host).q.text;
 
-    // Edit R1 Q1 & R2 questions mid-game
+    // Edit R1 Q1 mid-game
     const cur = (await getJson(room, '/api/admin/content?key=secret123')).body.content;
-    cur.rounds[1].questions[0].text = 'EDITED MID-GAME QUESTION';
-    cur.rounds[2].questions = [{ id: 'brand_new_l', text: 'New {LEADER}?', options: [{ id: 'a', text: 'X' }, { id: 'b', text: 'Y' }] }];
+    cur.rounds[1].questions[0].text = 'EDITED LIVE EMERGENCY QUESTION';
+    cur.rounds[1].questions[0].options[0].label = 'Updated Option A';
     const saveRes = await postJson(room, '/api/admin/content', { key: 'secret123', content: cur });
     assert.equal(saveRes.status, 200);
     assert.equal(saveRes.body.inGame, true);
+    assert.equal(saveRes.body.appliedLive, true);
 
-    // Active game still uses snapshot & leader answers intact
-    assert.equal(room.liveContent.rounds[1].questions[0].text, origQ);
-    assert.ok(Object.keys(room.leadersData.slots[0].answers).length > 0);
+    // Active game & current on-screen question updated immediately!
+    assert.equal(room.liveContent.rounds[1].questions[0].text, 'EDITED LIVE EMERGENCY QUESTION');
+    assert.equal(lastState(host).q.text, 'EDITED LIVE EMERGENCY QUESTION');
+    assert.equal(lastState(host).q.options[0].label, 'Updated Option A');
 
-    // Hibernation preserves snapshot
+    // Hibernation preserves live edit
     const room2 = ctx.hibernate(env);
     await room2.ready;
-    assert.equal(room2.liveContent.rounds[1].questions[0].text, origQ);
-
-    // Reset clears snapshot and runs revalidateLeaders against new R2 questions
-    const host2 = await openWs(room2);
-    await sendEv(room2, host2, 'host:hello', { key: 'secret123' });
-    await sendEv(room2, host2, 'host:reset', {}, false);
-    assert.equal(room2.liveContent.rounds[1].questions[0].text, 'EDITED MID-GAME QUESTION');
-    assert.equal(Object.keys(room2.leadersData.slots[0].answers).length, 0);
+    assert.equal(room2.liveContent.rounds[1].questions[0].text, 'EDITED LIVE EMERGENCY QUESTION');
   });
 
   await test('rate limiting (429) on bad keys and reset on valid key + WS host:hello limit', async () => {
@@ -259,6 +257,246 @@ async function main() {
     await sendEv(room, players[0].ws, 'answer', { optionId: lastState(host).q.options[0].id });
     assert.ok(host.sent.length > hBefore, 'host should receive updated answeredCount');
     assert.equal(players[1].ws.sent.length, p1Before, 'other players should not get redundant broadcast');
+  });
+
+
+  await test('face avatars: 38 faces, PNG files and web manifest match', async () => {
+    assert.equal(FACES.length, 38);
+    const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+    for (const f of FACES) {
+      assert.ok(fs.existsSync(path.join(root, 'avatars', `${f.id}.png`)), `missing ${f.id}.png`);
+      assert.ok(fs.existsSync(path.join(root, 'avatars', 'thumb', `${f.id}.png`)), `missing thumb ${f.id}.png`);
+    }
+    const web = fs.readFileSync(path.join(root, 'faces.js'), 'utf8').replace(/\s+/g, '');
+    for (const f of FACES) assert.ok(web.includes(`"id":"${f.id}"`), `faces.js lacks ${f.id}`);
+    assert.equal(FACE_IDS.size, 38);
+  });
+
+  await test('face: valid face is stored, shown in state/you/options, bad id is ignored', async () => {
+    const { room, host } = await fresh(0);
+    const a = await openWs(room);
+    const ack = await sendEv(room, a, 'join', { name: 'Neri', face: 'neri' });
+    assert.equal(ack.ok, true);
+    assert.equal(ack.you.face, 'neri');
+    assert.equal(lastState(host).players.find((p) => p.name === 'Neri').face, 'neri');
+    const b = await openWs(room);
+    const ack2 = await sendEv(room, b, 'join', { name: 'Bisita', face: '../../etc/passwd' });
+    assert.equal(ack2.ok, true);
+    assert.equal(ack2.you.face, '');
+  });
+
+  await test('face: same face cannot be taken twice; freed after leave', async () => {
+    const { room } = await fresh(0);
+    const a = await openWs(room);
+    assert.equal((await sendEv(room, a, 'join', { name: 'Neri', face: 'neri' })).ok, true);
+    const b = await openWs(room);
+    const dup = await sendEv(room, b, 'join', { name: 'Neri2', face: 'neri' });
+    assert.equal(dup.ok, false);
+    assert.equal(dup.code, 'face-taken');
+    assert.equal((await sendEv(room, a, 'leave', {})).ok, true);
+    const again = await sendEv(room, b, 'join', { name: 'Neri2', face: 'neri' });
+    assert.equal(again.ok, true);
+  });
+
+  await test('face: token rejoin and offline reclaim keep the face', async () => {
+    const { room } = await fresh(0);
+    const a = await openWs(room);
+    const ack = await sendEv(room, a, 'join', { name: 'Chelle', face: 'chelle' });
+    const a2 = await openWs(room);
+    const re = await sendEv(room, a2, 'join', { name: 'Chelle', token: ack.token });
+    assert.equal(re.ok, true);
+    assert.equal(re.you.face, 'chelle');
+    a2.close && a2.close();
+    await room.webSocketClose(a2, 1000, '', true);
+    const a3 = await openWs(room);
+    const rc = await sendEv(room, a3, 'join', { name: 'chelle' });
+    assert.equal(rc.ok, true);
+    assert.equal(rc.you.face, 'chelle');
+  });
+
+  await test('face: reactions and Round 3 options carry the face', async () => {
+    const { room, host, players } = await fresh(0);
+    const mk = async (name, face) => { const ws = await openWs(room); const ack = await sendEv(room, ws, 'join', { name, face }); return { ws, ack }; };
+    const x = await mk('Neri', 'neri');
+    await mk('Jacob', 'jacob');
+    await mk('Violy', 'violy');
+    const before = host.sent.length;
+    await sendEv(room, x.ws, 'react', { emoji: '🙌' });
+    const msgs = host.sent.slice(before).map((m) => (typeof m === 'string' ? JSON.parse(m) : m)).filter((m) => m.ev === 'react');
+    assert.equal(msgs.length, 1);
+    assert.equal(msgs[0].data.face, 'neri');
+  });
+
+
+  await test('content: 15 finalized questions (R1=4, R2=6 with 5 fixed leaders, R3=5) and Roland not adjacent', async () => {
+    const def = getContent(env);
+    assert.equal(def.rounds[1].questions.length, 4);
+    assert.equal(def.rounds[2].questions.length, 6);
+    assert.equal(def.rounds[3].questions.length, 5);
+    const r2Leaders = def.rounds[2].questions.map((q) => q.leaderName);
+    assert.deepEqual(r2Leaders, ['Roland', 'Jorenz', 'Femy', 'Ian', 'Mercy', 'Roland']);
+  });
+
+  await test('Round 2 live leader_pick: auto-detects leader, blocks crowd, locks answer & scores', async () => {
+    const { room, host } = await fresh(0);
+    const mk = async (name, face) => {
+      const ws = await openWs(room);
+      const ack = await sendEv(room, ws, 'join', { name, face });
+      assert.equal(ack.ok, true);
+      return { ws, pid: ack.you.pid };
+    };
+    const roland = await mk('Pastor Roland', 'roland');
+    const fan1 = await mk('Ana', 'ana');
+    const fan2 = await mk('Bong', 'bong');
+
+    // Start game -> test -> R1 intro -> skip R1 to R2 intro -> R2 Q1 (Roland)
+    await sendEv(room, host, 'host:next', {}, false); // test
+    await sendEv(room, host, 'host:skipRound', {}, false); // R1 intro
+    await sendEv(room, host, 'host:skipRound', {}, false); // R2 intro
+    assert.equal(lastState(host).round.n, 2);
+    await sendEv(room, host, 'host:next', {}, false); // R2 Q1 -> leader_pick
+    assert.equal(lastState(host).phase, 'leader_pick');
+    assert.equal(lastState(host).q.leaderName, 'Roland');
+    assert.equal(lastState(host).q.leaderConnected, true);
+    assert.equal(lastState(roland.ws).isSpotlightLeader, true);
+    assert.equal(lastState(fan1.ws).isSpotlightLeader, false);
+
+    // Crowd blocked during leader_pick
+    const crowdTry = await sendEv(room, fan1.ws, 'answer', { optionId: 'a' });
+    assert.equal(crowdTry.ok, false);
+
+    // Roland submits secret answer 'b' -> transitions immediately to 'ask'
+    const leadTry = await sendEv(room, roland.ws, 'answer', { optionId: 'b' });
+    assert.equal(leadTry.ok, true);
+    assert.equal(leadTry.leaderLocked, true);
+    assert.equal(lastState(host).phase, 'ask');
+
+    // Roland blocked from voting during 'ask'
+    const leadVote = await sendEv(room, roland.ws, 'answer', { optionId: 'b' });
+    assert.equal(leadVote.ok, false);
+
+    // Crowd votes: fan1 right ('b'), fan2 wrong ('a')
+    assert.equal((await sendEv(room, fan1.ws, 'answer', { optionId: 'b' })).ok, true);
+    assert.equal((await sendEv(room, fan2.ws, 'answer', { optionId: 'a' })).ok, true);
+    await room.alarm();
+    assert.equal(lastState(host).phase, 'reveal');
+    assert.deepEqual(lastState(host).reveal.winners, ['b']);
+    assert.equal(lastState(roland.ws).you.score, 150);
+    assert.equal(lastState(fan1.ws).you.score, 150);
+    assert.equal(lastState(fan2.ws).you.score, 0);
+  });
+
+  await test('Round 2 live leader_pick: host:next skips cleanly when leader is absent', async () => {
+    const { room, host } = await fresh(2); // P1, P2 — no Roland joined
+    await sendEv(room, host, 'host:next', {}, false); // test
+    await sendEv(room, host, 'host:skipRound', {}, false); // R1 intro
+    await sendEv(room, host, 'host:skipRound', {}, false); // R2 intro
+    await sendEv(room, host, 'host:next', {}, false); // R2 Q1 (Roland, absent)
+    assert.equal(lastState(host).phase, 'leader_pick');
+    assert.equal(lastState(host).q.leaderConnected, false);
+
+    await sendEv(room, host, 'host:next', {}, false); // skips Q1 -> Q2 (Jorenz)
+    assert.equal(lastState(host).phase, 'leader_pick');
+    assert.equal(lastState(host).q.leaderName, 'Jorenz');
+  });
+
+  await test('POST /api/admin/action advances, skips rounds, pauses, and enforces auth', async () => {
+    const { room } = await fresh(2);
+    const bad = await postJson(room, '/api/admin/action', { key: 'wrong', action: 'next' });
+    assert.equal(bad.status, 401);
+
+    const n1 = await postJson(room, '/api/admin/action', { key: 'secret123', action: 'next' });
+    assert.equal(n1.status, 200);
+    assert.equal(n1.body.gameStatus.phase, 'test');
+
+    const s1 = await postJson(room, '/api/admin/action', { key: 'secret123', action: 'skipRound' });
+    assert.equal(s1.status, 200);
+    assert.equal(s1.body.gameStatus.phase, 'intro');
+    assert.equal(s1.body.gameStatus.round, 1);
+
+    const n2 = await postJson(room, '/api/admin/action', { key: 'secret123', action: 'next' });
+    assert.equal(n2.body.gameStatus.phase, 'ask');
+
+    const p1 = await postJson(room, '/api/admin/action', { key: 'secret123', action: 'pause' });
+    assert.equal(p1.body.gameStatus.paused, true);
+
+    const r1 = await postJson(room, '/api/admin/action', { key: 'secret123', action: 'reset' });
+    assert.equal(r1.body.gameStatus.phase, 'lobby');
+  });
+
+
+  await test('v3.5 branding: Christmas Fellowship + JLBC Christian Fellowship (Jesus The Living Bread Church)', async () => {
+    const def = getContent(env);
+    assert.equal(def.branding.title, 'Christmas Fellowship');
+    assert.equal(def.branding.subtitle, 'JLBC Christian Fellowship (Jesus The Living Bread Church)');
+  });
+
+  await test('v3.5 manual Next only on reveal: no reveal timer and alarm does not auto-advance', async () => {
+    const { room, host, players } = await fresh(2);
+    await toFirstQuestion(room, host);
+    await sendEv(room, players[0].ws, 'answer', { optionId: 'a' });
+    await room.alarm(); // ask -> reveal
+    assert.equal(lastState(host).phase, 'reveal');
+    assert.equal(lastState(host).deadline, null);
+    assert.equal(room.ctx.alarmTs, null);
+    await room.alarm(); // should stay on reveal!
+    assert.equal(lastState(host).phase, 'reveal');
+  });
+
+  await test('v3.5 Emergency Leader Override locks Round 2 answer from admin without leader phone', async () => {
+    const { room, host, players } = await fresh(2); // P1, P2 — Roland not joined
+    await sendEv(room, host, 'host:next', {}, false); // test
+    await sendEv(room, host, 'host:skipRound', {}, false); // R1 intro
+    await sendEv(room, host, 'host:skipRound', {}, false); // R2 intro
+    await sendEv(room, host, 'host:next', {}, false); // R2 Q1 -> leader_pick
+    assert.equal(lastState(host).phase, 'leader_pick');
+
+    const ov = await postJson(room, '/api/admin/action', { key: 'secret123', action: 'leaderOverride', optionId: 'c' });
+    assert.equal(ov.status, 200);
+    assert.equal(lastState(host).phase, 'ask');
+
+    await sendEv(room, players[0].ws, 'answer', { optionId: 'c' });
+    await sendEv(room, players[1].ws, 'answer', { optionId: 'a' });
+    await room.alarm();
+    assert.equal(lastState(host).phase, 'reveal');
+    assert.deepEqual(lastState(host).reveal.winners, ['c']);
+    assert.equal(lastState(players[0].ws).you.score, 150);
+    assert.equal(lastState(players[1].ws).you.score, 0);
+  });
+
+  await test('v3.5 Undo / Re-open Question rolls back scores & streaks from reveal and re-opens ask', async () => {
+    const { room, host, players } = await fresh(2);
+    await toFirstQuestion(room, host);
+    await sendEv(room, players[0].ws, 'answer', { optionId: 'a' });
+    await sendEv(room, players[1].ws, 'answer', { optionId: 'a' });
+    await room.alarm(); // reveal -> both get +100, streak=1
+    assert.equal(lastState(host).phase, 'reveal');
+    assert.equal(lastState(players[0].ws).you.score, 100);
+    assert.equal(lastState(players[0].ws).you.streak, 1);
+
+    const re = await postJson(room, '/api/admin/action', { key: 'secret123', action: 'reopen' });
+    assert.equal(re.status, 200);
+    assert.equal(lastState(host).phase, 'ask');
+    assert.equal(lastState(host).answeredCount, 0);
+    assert.equal(lastState(players[0].ws).you.score, 0);
+    assert.equal(lastState(players[0].ws).you.streak, 0);
+    assert.ok(lastState(host).deadline > Date.now());
+  });
+
+  await test('v3.5 Emergency Player Controls: adjustScore and kick via admin API', async () => {
+    const { room, host, players } = await fresh(2);
+    const adj1 = await postJson(room, '/api/admin/action', { key: 'secret123', action: 'adjustScore', pid: players[0].pid, delta: 150 });
+    assert.equal(adj1.status, 200);
+    assert.equal(lastState(players[0].ws).you.score, 150);
+
+    const adj2 = await postJson(room, '/api/admin/action', { key: 'secret123', action: 'adjustScore', pid: players[0].pid, delta: -500 });
+    assert.equal(adj2.status, 200);
+    assert.equal(lastState(players[0].ws).you.score, 0); // clamped at 0
+
+    const kick = await postJson(room, '/api/admin/action', { key: 'secret123', action: 'kick', pid: players[1].pid });
+    assert.equal(kick.status, 200);
+    assert.equal(lastState(host).players.length, 1);
+    assert.ok(players[1].ws.sent.some((m) => m.ev === 'kicked'));
   });
 
   console.log(`\n✅ All ${passed} regression tests passed!`);

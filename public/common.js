@@ -1,4 +1,4 @@
-/* Shared UI helpers, simplified JTLB Church emblem, Christian avatars, and photo-reaction compressor. */
+/* Shared UI helpers, custom JTLB Church emblem, Christian avatars, safe storage, haptics, and fast photo compressor. */
 (function () {
   'use strict';
 
@@ -26,64 +26,149 @@
     el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   }
 
-  // Simplified emblem inspired by Jesus the Living Bread Church logo:
-  // Gold ring + Deep Ocean Blue globe + Wooden Cross + White Dove w/ Olive Branch + Open Bible w/ Crimson Ribbon + Bethlehem Star
+  // Custom transparent JTLB Church Christmas Fellowship emblem (high-visibility PNG)
   function emblem(cls) {
-    var wrap = document.createElement('div');
-    wrap.innerHTML =
-      '<svg class="emblem ' + (cls || '') + '" viewBox="0 0 140 140" role="img" aria-label="Jesus the Living Bread Church Emblem" xmlns="http://www.w3.org/2000/svg">' +
-      '<defs>' +
-        '<linearGradient id="jtlbGold" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffd95e"/><stop offset="100%" stop-color="#e8a800"/></linearGradient>' +
-        '<radialGradient id="jtlbSea" cx="45%" cy="38%" r="65%"><stop offset="0%" stop-color="#1e6b99"/><stop offset="100%" stop-color="#0d3450"/></radialGradient>' +
-      '</defs>' +
-      '<circle cx="70" cy="70" r="64" fill="url(#jtlbGold)" stroke="#4a2b00" stroke-width="2.5"/>' +
-      '<circle cx="70" cy="70" r="53" fill="url(#jtlbSea)" stroke="#4a2b00" stroke-width="2"/>' +
-      // Subtle stylized globe arcs
-      '<ellipse cx="70" cy="70" rx="28" ry="52" fill="none" stroke="rgba(255,243,209,0.18)" stroke-width="1.5"/>' +
-      '<path d="M18 70 H122 M26 48 Q70 58 114 48 M26 92 Q70 82 114 92" fill="none" stroke="rgba(255,243,209,0.18)" stroke-width="1.5"/>' +
-      // Radiant Bethlehem Star top-right
-      '<polygon points="99,36 102,44 110,47 102,50 99,58 96,50 88,47 96,44" fill="#ffe173"/>' +
-      // Warm wooden Cross
-      '<rect x="52" y="28" width="12" height="72" rx="2" fill="#6b3410" stroke="#2c1304" stroke-width="2"/>' +
-      '<rect x="33" y="46" width="50" height="12" rx="2" fill="#6b3410" stroke="#2c1304" stroke-width="2"/>' +
-      // Olive leaf & White Dove
-      '<path d="M46 54 Q40 48 39 42 Q45 45 49 51 Z" fill="#2ecc71"/>' +
-      '<path d="M51 55 C55 48, 63 49, 68 41 C69 49, 66 56, 61 59 C65 62, 62 66, 56 64 C51 63, 49 59, 51 55 Z" fill="#ffffff" stroke="#1b2a38" stroke-width="1.4" stroke-linejoin="round"/>' +
-      '<circle cx="53.5" cy="54.5" r="1.2" fill="#1b2a38"/>' +
-      // Open Bible with gold cover & crimson bookmark
-      '<path d="M36 96 L58 92 L58 111 L34 113 Z" fill="#fffdf6" stroke="#d99400" stroke-width="2" stroke-linejoin="round"/>' +
-      '<path d="M80 96 L58 92 L58 111 L82 113 Z" fill="#fffdf6" stroke="#d99400" stroke-width="2" stroke-linejoin="round"/>' +
-      '<path d="M56.5 92 L60.5 92 L60.5 117 L58.5 113.5 L56.5 117 Z" fill="#d62839"/>' +
-      '</svg>';
-    return wrap.firstChild;
+    var img = document.createElement('img');
+    img.className = 'emblem' + (cls ? ' ' + cls : '');
+    img.src = '/emblem.png?v=3.1';
+    img.alt = 'JLBC Christian Fellowship (Jesus The Living Bread Church) Emblem';
+    img.decoding = 'async';
+    img.draggable = false;
+    return img;
   }
 
-  // Center-crop & compress a camera/gallery photo to a tiny 240x240 JPEG (~12-18KB) for fast mobile photo reactions
+  function vibrate(ms) {
+    try { if (navigator.vibrate) navigator.vibrate(ms || 15); } catch (e) {}
+  }
+
+  function safeGet(store, key) {
+    try { return store.getItem(key); } catch (e) { return null; }
+  }
+  function safeSet(store, key, val) {
+    try { store.setItem(key, val); } catch (e) {}
+  }
+  function safeRemove(store, key) {
+    try { store.removeItem(key); } catch (e) {}
+  }
+
+  // Memory-efficient center-crop & compress to 240x240 JPEG (~12-22KB) for fast mobile photo reactions
   function compressPhoto(file, cb) {
     if (!file) return cb('No photo selected.');
-    var reader = new FileReader();
-    reader.onerror = function () { cb('Could not read photo.'); };
-    reader.onload = function () {
+    var objUrl = null;
+    var done = false;
+    function finish(err, url) {
+      if (done) return;
+      done = true;
+      if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (e) {} }
+      cb(err, url);
+    }
+
+    function processImg(srcUrl) {
       var img = new Image();
-      img.onerror = function () { cb('Invalid image.'); };
+      img.onerror = function () { finish('Invalid photo. Try another one.'); };
       img.onload = function () {
-        var size = 240;
-        var cv = document.createElement('canvas');
-        cv.width = size;
-        cv.height = size;
-        var ctx = cv.getContext('2d');
-        var minSide = Math.min(img.width, img.height);
-        var sx = (img.width - minSide) / 2;
-        var sy = (img.height - minSide) / 2;
-        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        var dataUrl = cv.toDataURL('image/jpeg', 0.72);
-        if (dataUrl.length > 46000) dataUrl = cv.toDataURL('image/jpeg', 0.55);
-        cb(null, dataUrl);
+        try {
+          var size = 240;
+          var cv = document.createElement('canvas');
+          cv.width = size;
+          cv.height = size;
+          var ctx = cv.getContext('2d');
+          if (!ctx) return finish('Browser cannot process photo.');
+          var minSide = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+          if (!minSide) return finish('Empty photo.');
+          var sx = ((img.naturalWidth || img.width) - minSide) / 2;
+          var sy = ((img.naturalHeight || img.height) - minSide) / 2;
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+          var q = 0.72;
+          var dataUrl = cv.toDataURL('image/jpeg', q);
+          while (dataUrl.length > 46000 && q > 0.32) {
+            q -= 0.14;
+            dataUrl = cv.toDataURL('image/jpeg', q);
+          }
+          if (dataUrl.length > 46000) return finish('Photo too large. Try a simpler shot.');
+          finish(null, dataUrl);
+        } catch (e) {
+          finish('Could not process photo.');
+        }
       };
-      img.src = String(reader.result || '');
-    };
+      img.src = srcUrl;
+    }
+
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      try {
+        objUrl = URL.createObjectURL(file);
+        processImg(objUrl);
+        return;
+      } catch (e) {}
+    }
+
+    var reader = new FileReader();
+    reader.onerror = function () { finish('Could not read photo.'); };
+    reader.onload = function () { processImg(String(reader.result || '')); };
     reader.readAsDataURL(file);
   }
 
-  window.PaskoUI = { h: h, emblem: emblem, EMOJIS: EMOJIS, REACTIONS: REACTIONS, compressPhoto: compressPhoto };
+  // ---- Mga mukha (avatar PNG) ----
+  var FACES = window.PASKO_FACES || [];
+  var FACE_BY_ID = {};
+  FACES.forEach(function (f) { FACE_BY_ID[f.id] = f; });
+
+  function norm(t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+
+  // Hanapin ang mukha ayon sa tinype na pangalan.
+  // exact: eksaktong unang salita (hal. "Neri" o "Neri R."). suggest: iisang mukha lang ang nagsisimula sa 3+ letra.
+  function faceByName(typed) {
+    var first = norm(String(typed || '').trim().split(/\s+/)[0]);
+    if (!first) return { exact: null, suggest: null };
+    var exact = null, starts = [];
+    FACES.forEach(function (f) {
+      var k = norm(f.name);
+      if (k === first) exact = f;
+      else if (first.length >= 3 && k.indexOf(first) === 0) starts.push(f);
+    });
+    return { exact: exact, suggest: exact ? null : (starts.length === 1 ? starts[0] : null) };
+  }
+
+  // Mga mukhang tugma sa tinype (para sa pag-filter ng grid)
+  function filterFaces(typed) {
+    var first = norm(String(typed || '').trim().split(/\s+/)[0]);
+    if (!first) return FACES;
+    var out = FACES.filter(function (f) { return norm(f.name).indexOf(first) === 0; });
+    return out.length ? out : FACES;
+  }
+
+  // Avatar element: mukha kung meron, kung wala ay emoji.
+  function avatar(p, size) {
+    size = size || 28;
+    if (p && p.face && FACE_BY_ID[p.face]) {
+      var src = '/avatars/' + (size <= 80 ? 'thumb/' : '') + p.face + '.png?v=3.5';
+      var img = h('img', { class: 'face', src: src, alt: '', width: size, height: size, draggable: 'false' });
+      img.addEventListener('error', function () {
+        var sp = h('span', { class: 'emo', style: 'font-size:' + Math.round(size * 0.8) + 'px' }, (p && p.emoji) || '⭐');
+        if (img.parentNode) img.replaceWith(sp);
+      });
+      return img;
+    }
+    return h('span', { class: 'emo', style: 'font-size:' + Math.round(size * 0.8) + 'px;width:' + size + 'px;height:' + size + 'px' }, (p && (p.emoji || p.avatar)) || '⭐');
+  }
+
+  // Avatar + pangalan bilang listahan ng mga node
+  function nameTag(p, size, name) { return [avatar(p, size), ' ', name != null ? name : (p && (p.name || p.label)) || '']; }
+
+  window.PaskoUI = {
+    h: h,
+    FACES: FACES,
+    faceByName: faceByName,
+    filterFaces: filterFaces,
+    avatar: avatar,
+    nameTag: nameTag,
+    emblem: emblem,
+    EMOJIS: EMOJIS,
+    REACTIONS: REACTIONS,
+    compressPhoto: compressPhoto,
+    vibrate: vibrate,
+    safeGet: safeGet,
+    safeSet: safeSet,
+    safeRemove: safeRemove
+  };
 })();

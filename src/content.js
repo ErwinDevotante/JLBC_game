@@ -8,7 +8,7 @@ export function getContent(env = {}) {
   return {
     branding: {
       title: 'Christmas Fellowship',
-      subtitle: 'Jesus the Living Bread Church · Dec 20, 2026'
+      subtitle: 'JLBC Christian Fellowship (Jesus The Living Bread Church)'
     },
 
     settings: {
@@ -17,11 +17,11 @@ export function getContent(env = {}) {
       allAnsweredGraceMs: 4000,
       maxPlayers: 80,
       maxNameLength: 16,
-      leaderSlots: 4,
+      leaderSlots: 5,
       streakBonus: 0 // +stars for 2+ streak (0 = off)
     },
 
-    leaderDefaultNames: ['Pastor', 'Church Chairwoman', 'Worship Head', 'Youth Leader'],
+    leaderDefaultNames: ['Roland', 'Jorenz', 'Femy', 'Ian', 'Mercy'],
 
     test: {
       text: 'Test muna! Ano ang pinaka-gusto mo sa Pasko?',
@@ -35,129 +35,137 @@ export function getContent(env = {}) {
 
     rounds: {
       1: {
-        title: 'In One Accord',
+        title: 'Fellowship Feud',
         sub: 'Majority Rules',
-        blurb: 'Pick what most people in the room will choose. Match the majority = +100 ⭐!',
+        blurb: 'Pick what most of the congregation will choose. Match the majority = +100 ⭐!',
         points: 100,
         questions: [
           {
             id: 'r1q1',
-            text: 'Sa tatlong regalo ng Wise Men, alin ang pinakamahirap i-regift sa Monito-Monita?',
+            text: 'Pagdating sa Sunday service, saang upuan unang napupuno?',
             options: [
-              { id: 'a', label: 'Gold' },
-              { id: 'b', label: 'Frankincense' },
-              { id: 'c', label: 'Myrrh' },
-              { id: 'd', label: 'Fruitcake na lang, please' }
+              { id: 'a', label: 'Pinakalikod (safe zone)' },
+              { id: 'b', label: 'Gitna (sakto lang)' },
+              { id: 'c', label: 'Malapit sa aircon / electric fan' },
+              { id: 'd', label: 'Pinakaharap (ready sa notes!)' }
             ]
           },
           {
             id: 'r1q2',
-            text: 'Ano ang totoong ibig sabihin ng “On the way na po!” bago mag-Sunday service?',
+            text: 'Kapag naghahanap ng volunteer sa stage, ano ang unang reaksyon ng congregation?',
             options: [
-              { id: 'a', label: 'Nasa banyo pa' },
-              { id: 'b', label: 'Naghahanap pa ng sapatos' },
-              { id: 'c', label: 'Traffic sa kanto' },
-              { id: 'd', label: 'Kakagising lang' }
+              { id: 'a', label: 'Sabay-sabay tinuro ang katabi' },
+              { id: 'b', label: 'Biglang nag-check ng phone' },
+              { id: 'c', label: 'Iwas eye contact sa pastor/emcee' },
+              { id: 'd', label: 'Voluntold kahit sa malayo' }
             ]
           },
           {
             id: 'r1q3',
-            text: 'Anong handa ang unang nauubos sa church Christmas potluck?',
+            text: 'Ano ang pinaka-totoong dahilan kung bakit na-late ngayong Christmas Fellowship?',
             options: [
-              { id: 'a', label: 'Filipino Spaghetti' },
-              { id: 'b', label: 'Hamon / Lechon' },
-              { id: 'c', label: 'Lumpiang Shanghai' },
-              { id: 'd', label: 'Fruit Salad / Buko Pandan' }
+              { id: 'a', label: 'Naghanap pa ng Red or Green na damit' },
+              { id: 'b', label: 'Nagbalot pa ng exchange gift sa bahay' },
+              { id: 'c', label: 'Traffic / hirap makasakay' },
+              { id: 'd', label: '"On the way na" pero naliligo pa' }
             ]
           },
           {
             id: 'r1q4',
-            text: 'Kung may Nativity play ngayon, anong role ang pinaka-chill gampanan?',
+            text: 'Sa ₱200 minimum exchange gift, ano ang pinaka-sure na nasa loob ng wrapper?',
             options: [
-              { id: 'a', label: 'Isa sa mga Tupa' },
-              { id: 'b', label: 'Bituin sa likod' },
-              { id: 'c', label: 'Innkeeper (isang linya lang)' },
-              { id: 'd', label: 'Angel sa choir' }
-            ]
-          },
-          {
-            id: 'r1q5',
-            text: 'Ano ang ginagawa ng karamihan kapag sinabing “Turn to your neighbor and smile”?',
-            options: [
-              { id: 'a', label: 'Full smile with wave' },
-              { id: 'b', label: 'Mahiyaing tango lang' },
-              { id: 'c', label: 'Titingin muna sa katabi' },
-              { id: 'd', label: '“God bless you!” sabay apir' }
-            ]
-          },
-          {
-            id: 'r1q6',
-            text: 'Anong Christmas carol ang pinaka-malamang kantahin ng caroling group natin?',
-            options: [
-              { id: 'a', label: 'Jingle Bells' },
-              { id: 'b', label: 'We Wish You a Merry Christmas' },
-              { id: 'c', label: 'Silent Night' },
-              { id: 'd', label: 'Sa May Bahay ang Aming Bati' }
+              { id: 'a', label: 'Mug o tumbler' },
+              { id: 'b', label: 'Towel / panyo' },
+              { id: 'c', label: 'Chocolates o biscuits' },
+              { id: 'd', label: 'Picture frame / desk organizer' }
             ]
           }
         ]
       },
 
-      // {LEADER} (o {VIP}) ay papalitan ng pangalan ng Leader mula sa /leaders
+      // Round 2: Auto-detects each fixed Leader right in the game (no separate website needed!)
       2: {
         title: 'Guess the Leader',
-        sub: 'Leaders Spotlight',
-        blurb: 'How did our church leaders answer? Guess right = +150 ⭐!',
+        sub: 'Live Leader Spotlight',
+        blurb: 'Our leaders answer live on their own phones! Guess what they picked = +150 ⭐!',
         points: 150,
         questions: [
           {
             id: 'r2q1',
-            text: 'Ano ang guilty-pleasure food ni {LEADER} sa Christmas potluck?',
+            leaderName: 'Roland',
+            leaderFace: 'roland',
+            leaderRole: 'Church Pastor',
+            text: 'Kapag naghahanda ng Sunday sermon si Pastor Roland, kailan siya pinaka-inspired?',
             options: [
-              { id: 'a', label: 'Lechon / Crispy Pata' },
-              { id: 'b', label: 'Leche Flan' },
-              { id: 'c', label: 'Spaghetti' },
-              { id: 'd', label: 'Keso de Bola at Pandesal' }
+              { id: 'a', label: 'Madaling-araw habang tahimik' },
+              { id: 'b', label: 'Habang nagkakape' },
+              { id: 'c', label: 'Saturday night clutch!' },
+              { id: 'd', label: 'Habang naglalakad / nagba-byahe' }
             ]
           },
           {
             id: 'r2q2',
-            text: 'Kung magre-regalo ka kay {LEADER}, ano ang pinakamatutuwa siyang matanggap?',
+            leaderName: 'Jorenz',
+            leaderFace: 'jorenz',
+            leaderRole: 'Worship Team Head',
+            text: 'Ano ang pinaka-kinakabahan si Jorenz habang nasa stage ang worship team?',
             options: [
-              { id: 'a', label: 'Kape / Coffee shop GC' },
-              { id: 'b', label: 'Bagong Bible o notebook' },
-              { id: 'c', label: 'Cash / Angpao' },
-              { id: 'd', label: 'Home-cooked meal' }
+              { id: 'a', label: 'Nakalimutan ang next lyrics' },
+              { id: 'b', label: 'Biglang nag-feedback o namatay ang mic' },
+              { id: 'c', label: 'Maling key o tempo ng tugtog' },
+              { id: 'd', label: 'Tahimik ang crowd sa upbeat song' }
             ]
           },
           {
             id: 'r2q3',
-            text: 'Alin sa mga ito ang pinaka-paboritong Christmas song ni {LEADER}?',
+            leaderName: 'Femy',
+            leaderFace: 'femy',
+            leaderRole: 'Chairwoman',
+            text: 'Kailan usually bumibili ng Christmas gifts si Femy?',
             options: [
-              { id: 'a', label: 'O Holy Night' },
-              { id: 'b', label: 'Joy to the World' },
-              { id: 'c', label: 'Silent Night' },
-              { id: 'd', label: 'Christmas in Our Hearts' }
+              { id: 'a', label: 'Ber months pa lang, ready na' },
+              { id: 'b', label: 'Early December' },
+              { id: 'c', label: 'Last-minute (Dec 23–24 rush!)' },
+              { id: 'd', label: 'Online shopping / add-to-cart lahat' }
             ]
           },
           {
             id: 'r2q4',
-            text: 'Anong oras pinaka-malamang gising na si {LEADER} sa umaga ng December 25?',
+            leaderName: 'Ian',
+            leaderFace: 'ian',
+            leaderRole: 'Keyboardist & Tech Head',
+            text: 'Kapag may biglang problema sa sound habang nagtu-tugtog si Ian sa stage, ano ang galawan niya?',
             options: [
-              { id: 'a', label: 'Bago mag-6:00 AM' },
-              { id: 'b', label: '6:00 – 8:00 AM' },
-              { id: 'c', label: '8:00 – 10:00 AM' },
-              { id: 'd', label: 'Tanghali na (puyat sa Christmas Eve!)' }
+              { id: 'a', label: 'Kunwari walang nangyari — tuloy lang ang kanta!' },
+              { id: 'b', label: 'Kalmado lang sa labas, nagpe-pray na sa loob' },
+              { id: 'c', label: 'Isang kamay sa keyboard, isang kamay sa mixer' },
+              { id: 'd', label: 'Mabilisang tingin at senyas sa worship team' }
             ]
           },
           {
             id: 'r2q5',
-            text: 'Kung makaka-time travel si {LEADER} sa first Christmas sa Bethlehem, sino ang una niyang kakausapin?',
+            leaderName: 'Mercy',
+            leaderFace: 'mercy',
+            leaderRole: 'Church Treasurer',
+            text: 'Kapag nag-aaya ng "Kain tayo sa labas!" pagkatapos ng church, ano ang unang pick ni Mercy?',
             options: [
-              { id: 'a', label: 'Sina Mary at Joseph' },
-              { id: 'b', label: 'Ang mga Pastol (Shepherds)' },
-              { id: 'c', label: 'Ang mga Wise Men' },
-              { id: 'd', label: 'Ang mga Anghel' }
+              { id: 'a', label: 'Lutong bahay / Pinoy buffet' },
+              { id: 'b', label: 'Samgyupsal / grill' },
+              { id: 'c', label: 'Fast food (Jollibee / chicken)' },
+              { id: 'd', label: 'Coffee shop + pastries' }
+            ]
+          },
+          {
+            id: 'r2q6',
+            leaderName: 'Roland',
+            leaderFace: 'roland',
+            leaderRole: 'Church Pastor',
+            text: 'Ano ang pinaka-nakakatuwang reaction ng congregation na napapansin ni Pastor Roland habang nagpi-preach?',
+            options: [
+              { id: 'a', label: 'Malakas na "Amen!"' },
+              { id: 'b', label: 'Todo sulat ng notes' },
+              { id: 'c', label: 'Yung biglang nagising sa tawa' },
+              { id: 'd', label: 'Sabay-sabay tumatango' }
             ]
           }
         ]
@@ -166,15 +174,14 @@ export function getContent(env = {}) {
       3: {
         title: 'Sino sa Room?',
         sub: 'Live Finale',
-        blurb: '4 random names from the room! Vote for the top pick = DOUBLE STARS (+200 ⭐)!',
+        blurb: '4 random faces from the room! Vote for the top pick = DOUBLE STARS (+200 ⭐)!',
         points: 200,
         questions: [
-          { id: 'r3q1', text: 'Sino sa kanila ang pinaka-malamang magpatugtog na ng Christmas songs sa September 1?' },
-          { id: 'r3q2', text: 'Sino sa kanila ang pinaka-ready na mag-“Sharon” (magbalot ng pagkain) mamaya?' },
-          { id: 'r3q3', text: 'Sino sa kanila ang pinaka-bagay gumanap na Wise Man sa Nativity play?' },
-          { id: 'r3q4', text: 'Sino sa kanila ang pinaka-malakas mag-“Amen!” kapag nagpe-preach si Pastor?' },
-          { id: 'r3q5', text: 'Sino sa kanila ang pinaka-generous na ninong o ninang sa Pasko?' },
-          { id: 'r3q6', text: 'Sino sa kanila ang pinaka-malamang maubusan ng boses sa pagkanta ng worship o carols?' }
+          { id: 'r3q1', text: 'Sino ang pinaka-malakas ang "AMEN!" na dinig hanggang labas?' },
+          { id: 'r3q2', text: 'Sino ang siguradong magsasabi ng "Tara, kain muna tayo!" pagkatapos ng service?' },
+          { id: 'r3q3', text: 'Sino ang siguradong magbabalot ng "sharon" (take-out) bago umuwi?' },
+          { id: 'r3q4', text: 'Sino ang nagsasabing "Busog na ako" pero babalik pa rin sa dessert table?' },
+          { id: 'r3q5', text: 'Sino ang pinaka-laging handa ng crispy new bills sa wallet tuwing Disyembre?' }
         ]
       }
     }
@@ -252,7 +259,17 @@ export function sanitizeContent(raw, fallback) {
         while (seenIds.has(id)) id = `r${rn}q${idx + 1}_${seenIds.size}`;
         seenIds.add(id);
         if (rn === 3) return { id, text };
-        return { id, text, options: cleanOptions(q && q.options) };
+        const baseQ = { id, text, options: cleanOptions(q && q.options) };
+        if (rn === 2) {
+          const defQ = fr.questions[idx] || {};
+          const ln = cleanStr(q && q.leaderName, 24, defQ.leaderName || '');
+          const lf = cleanStr(q && q.leaderFace, 24, defQ.leaderFace || '').toLowerCase();
+          const lr = cleanStr(q && q.leaderRole, 40, defQ.leaderRole || '');
+          if (ln) baseQ.leaderName = ln;
+          if (lf) baseQ.leaderFace = lf;
+          if (lr) baseQ.leaderRole = lr;
+        }
+        return baseQ;
       })
       .filter(Boolean);
 

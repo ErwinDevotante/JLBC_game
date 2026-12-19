@@ -1,6 +1,15 @@
-# Jesus the Living Bread Church — Christmas Fellowship Game (v3.0)
+# Jesus the Living Bread Church — Christmas Fellowship Game (v3.2)
 
 Live mobile party game for **Jesus the Living Bread Church (CBAP) — Christmas Fellowship (December 20, 2026)**. Runs 100% in the cloud on **Cloudflare Workers + Durable Objects** (Free plan compatible) — no laptop install required!
+
+## What's New in v3.2: Mukha ng bawat miyembro
+- 38 cartoon na mukha ng mga miyembro, bawat isa ay transparent PNG (`public/avatars/`, 256px; maliit na bersyon sa `public/avatars/thumb/`, 96px).
+- Sa join screen: i-type ang pangalan at awtomatikong napipili ang mukha. Kung kalahati pa lang ang naitype (3+ letra), lalabas ang "Ikaw ba si ...?". Pwede ring i-tap ang mukha, at mapupunan ang pangalan kung blangko pa.
+- Bawat mukha ay para sa isang tao lang. Kapag kinuha na, kupas at hindi na mapipili; malalaya ulit kapag umalis sa lobby o inalis ng host.
+- Bisita na walang mukha? May emoji pa rin bilang pamalit.
+- Lumalabas ang mukha sa lobby, scoreboard, podium, awards, Round 3 na mga pagpipilian, at sa mga reaction sa projector.
+- Para magdagdag o magpalit ng mukha: ilagay ang bagong sheet, i-edit ang listahan ng pangalan sa `tools/make_avatars.py`, at patakbuhin (kailangan ng Python, Pillow, numpy, opencv):
+  `python3 tools/make_avatars.py sheet1.jpg sheet2.jpg --out public/avatars --src-js src/avatars.js --web-js public/faces.js`
 
 ## What's New in v3.0
 - **Modern PH Taglish & Simpler Copy** — Short, natural, easy-to-read labels across Player, Host, Leaders, and Admin screens (original questions kept intact).

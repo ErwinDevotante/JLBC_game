@@ -4,48 +4,83 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Christmas Fellowship · Host Screen</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f8be00'/%3E%3Ccircle cx='32' cy='32' r='24' fill='%2312486b'/%3E%3Crect x='29' y='14' width='6' height='34' rx='1' fill='%236b3410'/%3E%3Crect x='19' y='22' width='26' height='6' rx='1' fill='%236b3410'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/style.css">
+<link rel="icon" type="image/png" href="/favicon.png?v=3.5">
+<link rel="stylesheet" href="/style.css?v=3.5">
 </head>
 <body class="host">
-<div id="offlineBar" class="host-offline" hidden>⚠️ Offline — reconnecting…</div>
+<div id="offlineBar" class="host-offline" hidden style="display:none"><span>⚠️ Connection paused — reconnecting…</span><button type="button" id="retryWsBtn" class="retry-pill">Retry now</button></div>
+<div id="hostToast" class="host-toast" role="status" aria-live="polite" hidden style="display:none"></div>
 <div id="root"></div>
 <div id="fx" aria-hidden="true"></div>
 <canvas id="confetti" hidden></canvas>
 <div class="ctl" id="ctl"></div>
-<script src="/ws-client.js"></script>
-<script src="/common.js"></script>
-<script src="/sfx.js"></script>
+<script src="/ws-client.js?v=3.5"></script>
+<script src="/faces.js?v=3.5"></script>
+<script src="/common.js?v=3.5"></script>
+<script src="/sfx.js?v=3.5"></script>
 <script>
 (function () {
   'use strict';
-  var h = PaskoUI.h, emblem = PaskoUI.emblem, SFX = window.PaskoSFX;
+  var avatar = PaskoUI.avatar, nameTag = PaskoUI.nameTag, h = PaskoUI.h, emblem = PaskoUI.emblem, SFX = window.PaskoSFX;
   var root = document.getElementById('root');
   var fx = document.getElementById('fx');
   var ctl = document.getElementById('ctl');
   var offlineBar = document.getElementById('offlineBar');
+  var retryWsBtn = document.getElementById('retryWsBtn');
+  var hostToastEl = document.getElementById('hostToast');
+  var offlineGrace = null;
+  var toastTimer = null;
+
+  function setOffline(show) {
+    if (offlineGrace) { clearTimeout(offlineGrace); offlineGrace = null; }
+    offlineBar.hidden = !show;
+    offlineBar.style.display = show ? 'flex' : 'none';
+  }
+  function scheduleOffline() {
+    if (!authed || offlineGrace) return;
+    offlineGrace = setTimeout(function () {
+      offlineGrace = null;
+      if (!socket.isConnected()) setOffline(true);
+    }, 2800);
+  }
+  function hostToast(msg) {
+    if (!hostToastEl) return;
+    hostToastEl.textContent = msg;
+    hostToastEl.hidden = false;
+    hostToastEl.style.display = 'inline-flex';
+    hostToastEl.classList.remove('pop');
+    void hostToastEl.offsetWidth;
+    hostToastEl.classList.add('pop');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      hostToastEl.hidden = true;
+      hostToastEl.style.display = 'none';
+    }, 2200);
+  }
+
   var params = new URLSearchParams(location.search);
-  var key = params.get('key') || sessionStorage.getItem('jtlb.hostKey') || '';
+  var key = params.get('key') || PaskoUI.safeGet(sessionStorage, 'jtlb.hostKey') || '';
   var S = null, offset = 0, lastSig = null, cfg = null, authed = false, authError = '', online = false;
   var prevPhase = null, prevPlayerCount = 0, lastTickSec = -1;
   var socket = io({ reconnectionDelayMax: 3000 });
+  if (retryWsBtn) retryWsBtn.addEventListener('click', function () { hostToast('Reconnecting…'); socket.forceReconnect(); });
 
   fetch('/api/config').then(function (r) { return r.json(); }).then(function (c) { cfg = c; lastSig = null; render(); }).catch(function () {});
 
   socket.on('connect', function () {
     online = true;
-    offlineBar.hidden = true;
+    setOffline(false);
     if (key) hello();
     else render();
   });
   socket.on('disconnect', function () {
     online = false;
-    // Keep current question visible on projector! Just show top offline banner.
-    if (authed) offlineBar.hidden = false;
+    // Keep current question visible on projector! Show banner only if still offline after 2.8s.
+    scheduleOffline();
   });
   socket.on('connect_error', function () {
     online = false;
-    if (authed) offlineBar.hidden = false;
+    scheduleOffline();
   });
 
   function hello() {
@@ -56,7 +91,7 @@
         ? 'Too many wrong attempts. Wait a few minutes.'
         : (!authed ? 'Wrong host key. Try again.' : '');
       if (authed) {
-        offlineBar.hidden = !online;
+        if (socket.isConnected()) setOffline(false);
         try { sessionStorage.setItem('jtlb.hostKey', key); } catch (e) {}
       }
       lastSig = null;
@@ -65,6 +100,8 @@
   }
 
   socket.on('state', function (st) {
+    online = true;
+    setOffline(false);
     if (authed && st.phase === 'lobby' && st.players.length > prevPlayerCount && prevPlayerCount > 0) SFX.join();
     prevPlayerCount = st.players.length;
     if (authed && prevPhase && prevPhase !== st.phase) {
@@ -87,7 +124,7 @@
     var left = 8 + Math.random() * 82;
     var el = h('div', { class: 'float-react', style: 'left:' + left + '%' },
       h('span', { class: 'em' }, r.emoji),
-      r.name ? h('span', { class: 'nm' }, (r.avatar ? r.avatar + ' ' : '') + r.name) : null);
+      r.name ? h('span', { class: 'nm' }, avatar({ face: r.face, emoji: r.avatar }, 40), ' ', r.name) : null);
     fx.append(el);
     setTimeout(function () { el.remove(); }, 3900);
   });
@@ -101,18 +138,19 @@
     var rot = ((Math.random() * 8) - 4).toFixed(1) + 'deg';
     var card = h('div', { class: 'float-photo', style: 'left:' + left + '%;--rot:' + rot },
       h('img', { src: r.img, alt: 'Photo reaction' }),
-      h('div', { class: 'cap' }, (r.avatar ? r.avatar + ' ' : '') + (r.name || 'Guest')));
+      h('div', { class: 'cap' }, avatar({ face: r.face, emoji: r.avatar }, 40), ' ', (r.name || 'Guest')));
     fx.append(card);
     setTimeout(function () { card.remove(); }, 6100);
   });
 
   function sorted() { return S.players.slice().sort(function (a, b) { return b.score - a.score || a.name.localeCompare(b.name); }); }
   function labelOf(id) {
+    if (!S || !S.q || !S.q.options) return '';
     var o = S.q.options.filter(function (x) { return x.id === id; })[0];
-    return o ? (o.emoji ? o.emoji + ' ' : '') + o.label : '';
+    return o ? ((o.emoji && !o.face) ? o.emoji + ' ' : '') + o.label : '';
   }
   function nowRem() { return S.deadline ? Math.max(0, S.deadline - (Date.now() + offset)) : 0; }
-  function brand() { return (S && S.branding) || { title: 'Christmas Fellowship', subtitle: 'Jesus the Living Bread Church · Dec 20, 2026' }; }
+  function brand() { return (S && S.branding) || { title: 'Christmas Fellowship', subtitle: 'JLBC Christian Fellowship (Jesus The Living Bread Church)' }; }
 
   function downloadCsv() {
     var list = ranks(sorted());
@@ -124,8 +162,10 @@
     var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'jtlb-fellowship-results.csv';
+    a.download = 'jlbc-fellowship-results.csv';
     a.click();
+    setTimeout(function () { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 5000);
+    hostToast('⬇️ Results CSV downloaded!');
   }
 
   function sigOf() {
@@ -133,9 +173,10 @@
     if (!S) return 'wait';
     var q = S.q, r = S.round, b = brand();
     switch (S.phase) {
-      case 'lobby': return 'lobby|' + b.title + '|' + b.subtitle + '|' + (cfg ? cfg.playerUrl : '') + '|' + S.players.map(function (p) { return p.pid + p.name + p.emoji + p.connected; }).join(',');
+      case 'lobby': return 'lobby|' + b.title + '|' + b.subtitle + '|' + (cfg ? cfg.playerUrl : '') + '|' + S.players.map(function (p) { return p.pid + p.name + p.emoji + (p.face || '') + p.connected; }).join(',');
       case 'test': return 'test|' + S.players.map(function (p) { return p.pid + p.connected + p.answered; }).join(',') + '|' + JSON.stringify(S.counts);
       case 'intro': return 'intro|' + r.n + '|' + r.title;
+      case 'leader_pick': return 'leader_pick|' + r.n + '|' + q.i + '|' + q.leaderName + '|' + (q.leaderConnected ? '1' : '0');
       case 'ask': return 'ask|' + r.n + '|' + q.i + '|' + q.text;
       case 'reveal': return 'reveal|' + r.n + '|' + q.i;
       case 'board': return 'board|' + r.n + '|' + S.players.map(function (p) { return p.pid + ':' + p.score + ':' + p.streak; }).join(',');
@@ -156,6 +197,7 @@
           case 'lobby': v = viewLobby(); break;
           case 'test': v = viewTest(); break;
           case 'intro': v = viewIntro(); break;
+          case 'leader_pick': v = viewLeaderPick(); break;
           case 'ask': v = viewAsk(); break;
           case 'reveal': v = viewReveal(); break;
           case 'board': v = viewBoard(); break;
@@ -173,7 +215,7 @@
   function viewAuth() {
     var input = h('input', { class: 'input', type: 'password', placeholder: 'Host key', value: key, 'aria-label': 'Host key', style: 'max-width:300px' });
     return h('div', { class: 'stage' },
-      h('div', { class: 'intro' }, emblem(), h('h1', null, 'Host Screen'),
+      h('div', { class: 'intro' }, emblem('emblem-hero'), h('h1', null, 'Host Screen'),
         h('p', { class: 'blurb' }, authError || 'Enter your Host Key to start.'),
         h('form', {
           style: 'display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap',
@@ -186,13 +228,13 @@
     var url = cfg ? cfg.playerUrl : '';
     var qr = url ? h('div', { class: 'qrcard' }, h('img', { src: '/qr.svg?u=' + encodeURIComponent(url), alt: 'Scan to join' })) : h('div', { class: 'qrcard' });
     var chips = S.players.map(function (p) {
-      return h('span', { class: 'pchip' + (p.connected ? '' : ' off') }, p.emoji + ' ' + p.name,
+      return h('span', { class: 'pchip' + (p.connected ? '' : ' off') }, nameTag(p, 44),
         h('button', { class: 'x', type: 'button', title: 'Remove', onclick: function () { if (confirm('Remove ' + p.name + '?')) socket.emit('host:kick', { pid: p.pid }); } }, '×'));
     });
     return h('div', { class: 'stage' },
       h('div', { class: 'lobby' },
         h('div', { class: 'lobby-left' },
-          emblem(), h('div', { class: 'logo' }, b.title), h('div', { class: 'tag' }, b.subtitle),
+          emblem('emblem-hero'), h('div', { class: 'logo' }, b.title), h('div', { class: 'tag' }, b.subtitle),
           qr,
           h('div', { class: 'url' }, url.replace(/^https?:\/\//, '').replace(/\/$/, '') || '…'),
           h('ol', { class: 'how' }, h('li', null, '1. Scan QR'), h('li', null, '2. Enter name'), h('li', null, '3. Ready!'))),
@@ -213,10 +255,10 @@
         h('span', { class: 'badge' }, 'ABCD'[i]), h('span', { class: 'label' }, o.label), h('div', { class: 'cnt' }, String(c)));
     });
     var chips = S.players.map(function (p) {
-      return h('span', { class: 'pchip' + (p.answered ? ' ok' : '') + (p.connected ? '' : ' off') }, (p.answered ? '✓ ' : '… ') + p.emoji + ' ' + p.name);
+      return h('span', { class: 'pchip' + (p.answered ? ' ok' : '') + (p.connected ? '' : ' off') }, (p.answered ? '✓ ' : '… '), nameTag(p, 36));
     });
     return h('div', { class: 'stage' },
-      h('div', { class: 'hdr' }, h('span', { class: 'rchip' }, 'TEST ROUND · Practice lang'), h('span', { class: 'pts' }, ok + ' / ' + total + ' ✓ ready')),
+      h('div', { class: 'hdr' }, h('div', { class: 'hdr-brand' }, emblem('emblem-hdr'), h('span', { class: 'rchip' }, 'TEST ROUND · Practice lang')), h('span', { class: 'pts' }, ok + ' / ' + total + ' ✓ ready')),
       h('div', { class: 'qtext' }, q.text),
       h('div', { class: 'grid', style: 'flex:none;height:30vh' }, bars),
       h('div', { class: 'pgrid' }, chips));
@@ -225,23 +267,43 @@
   function viewIntro() {
     var r = S.round;
     return h('div', { class: 'stage' }, h('div', { class: 'intro' },
-      emblem(), h('div', { class: 'rn' }, 'ROUND ' + r.n), h('h1', null, r.title), h('div', { class: 'tag' }, r.sub),
+      emblem('emblem-hero'), h('div', { class: 'rn' }, 'ROUND ' + r.n), h('h1', null, r.title), h('div', { class: 'tag' }, r.sub),
       h('p', { class: 'blurb' }, r.blurb), h('div', { class: 'meta' }, '⭐ ' + r.points + ' Stars per match · ' + r.total + ' questions')));
   }
 
   function header(extra) {
     return h('div', { class: 'hdr' },
-      h('span', { class: 'rchip' }, 'Round ' + S.round.n + ' · ' + S.round.title + ' · Q' + (S.q.i + 1) + '/' + S.q.total),
+      h('div', { class: 'hdr-brand' }, emblem('emblem-hdr'), h('span', { class: 'rchip' }, 'Round ' + S.round.n + ' · ' + S.round.title + ' · Q' + (S.q.i + 1) + '/' + S.q.total)),
       extra || null,
       h('span', { class: 'pts' }, '⭐ ' + S.q.points));
   }
-  function leaderBadge() { return S.q.leaderName ? h('span', { class: 'rchip' }, '🌟 Leader: ' + S.q.leaderName) : null; }
+  function leaderBadge() {
+    if (!S.q.leaderName) return null;
+    return h('span', { class: 'rchip leader-chip' },
+      S.q.leaderFace ? avatar({ face: S.q.leaderFace }, 32) : '🌟',
+      ' ', S.q.leaderName + (S.q.leaderRole ? ' · ' + S.q.leaderRole : ''));
+  }
+
+  function viewLeaderPick() {
+    var q = S.q;
+    return h('div', { class: 'stage' },
+      header(leaderBadge()),
+      h('div', { class: 'leader-spotlight' },
+        h('div', { class: 'big-face' }, avatar({ face: q.leaderFace, emoji: '🌟' }, 156)),
+        h('h1', null, '🎤 ' + q.leaderName + ', check your phone!'),
+        q.leaderRole ? h('div', { class: 'tag' }, q.leaderRole) : null,
+        h('div', { class: 'qtext', style: 'max-width:960px' }, q.text),
+        h('div', { class: 'leader-status ' + (q.leaderConnected ? 'online' : 'offline') },
+          q.leaderConnected
+            ? '📱 Waiting for ' + q.leaderName + ' to lock in their secret answer…'
+            : '⚠️ ' + q.leaderName + ' has not joined yet — ask them to join or press Skip Question.')));
+  }
 
   function optionCards(rv) {
     var total = rv ? Math.max(1, rv.totalAnswers) : 1;
     return h('div', { class: 'grid' }, S.q.options.map(function (o, i) {
       var cls = 'ocard c' + i;
-      var kids = [h('span', { class: 'badge' }, 'ABCD'[i]), h('span', { class: 'label' }, (o.emoji ? o.emoji + ' ' : '') + o.label)];
+      var kids = [h('span', { class: 'badge' }, 'ABCD'[i]), h('span', { class: 'label' }, o.face ? [avatar(o, 44), ' ', o.label] : (o.emoji ? o.emoji + ' ' : '') + o.label)];
       var bar = null;
       if (rv) {
         var c = rv.counts[o.id] || 0;
@@ -276,7 +338,7 @@
       h('div', { class: 'qtext' }, q.text),
       optionCards(rv),
       line,
-      h('div', { class: 'foot' }, h('div', { class: 'timer' }, h('div', { class: 'timer-fill' })), h('div', { class: 'secs' }, '')));
+      h('div', { class: 'foot', style: 'justify-content:center' }, h('span', { class: 'sub', style: 'font-size:1.05rem' }, 'Press Space or click Next when ready →')));
     requestAnimationFrame(function () {
       requestAnimationFrame(function () {
         view.querySelectorAll('.bar[data-w]').forEach(function (b) { b.style.width = b.getAttribute('data-w') + '%'; });
@@ -297,7 +359,7 @@
       return h('div', { class: 'row' },
         h('div', { class: 'fill', style: 'width:' + (e.p.score / max * 100) + '%' }),
         h('span', { class: 'rk' }, String(e.rank)),
-        h('span', { class: 'nm' }, e.p.emoji + ' ' + e.p.name, e.p.streak >= 2 ? [' ', h('span', { class: 'streak' }, '🔥 ' + e.p.streak + 'x')] : null),
+        h('span', { class: 'nm' }, nameTag(e.p, 40), e.p.streak >= 2 ? [' ', h('span', { class: 'streak' }, '🔥 ' + e.p.streak + 'x')] : null),
         h('span', { class: 'gn' }, e.p.gain ? '+' + e.p.gain : ''),
         h('span', { class: 'sc' }, e.p.score + ' ⭐'));
     });
@@ -315,21 +377,21 @@
     function pod(idx, cls, medal) {
       var g = groups[idx];
       return h('div', { class: 'pod ' + cls },
-        g ? g.items.map(function (p) { return h('div', null, h('div', { class: 'who' }, p.emoji + ' ' + p.name), h('div', { class: 'ps' }, p.score + ' ⭐')); }) : null,
+        g ? h('div', { class: 'pod-items' }, g.items.slice(0, 12).map(function (p) { var sz = g.items.length === 1 ? 104 : g.items.length <= 3 ? 80 : 52; return h('div', { class: 'pod-one' }, h('div', { class: 'who' }, avatar(p, sz), h('div', null, p.name)), h('div', { class: 'ps' }, p.score + ' ⭐')); }), g.items.length > 12 ? h('div', { class: 'ps' }, '+' + (g.items.length - 12) + ' pa') : null) : null,
         h('div', { class: 'blk' }, medal));
     }
     var awardsEl = (S.awards && S.awards.length)
       ? h('div', { class: 'awards' }, S.awards.map(function (a) {
           return h('div', { class: 'award' },
             h('div', { class: 'aw-title' }, a.icon + ' ' + a.title),
-            h('div', { class: 'aw-who' }, a.winners.join(' & ')),
+            h('div', { class: 'aw-who' }, (a.people || []).length ? a.people.map(function (w, i) { return [i ? ' & ' : '', nameTag(w, 44)]; }) : a.winners.join(' & ')),
             h('div', { class: 'aw-det' }, a.detail));
         }))
       : null;
     var rest = [];
     groups.slice(3).forEach(function (g) { rest = rest.concat(g.items); });
     return h('div', { class: 'stage' }, h('div', { class: 'final' },
-      h('h1', null, 'Merry Christmas! 🎄'),
+      h('div', { class: 'final-top' }, emblem('emblem-lg'), h('h1', null, 'Merry Christmas! 🎄')),
       h('div', { class: 'podium' }, pod(1, 'p2', '🥈'), pod(0, 'p1', '🥇'), pod(2, 'p3', '🥉')),
       awardsEl,
       rest.length ? h('div', { class: 'rest' }, 'Thanks for playing: ' + rest.map(function (p) { return p.name; }).join(', ') + '!') : null));
@@ -363,6 +425,7 @@
       case 'lobby': return '▶ Start Test Round';
       case 'test': return '▶ Start Round 1';
       case 'intro': return '▶ Start Round';
+      case 'leader_pick': return '⏭ Skip Question';
       case 'ask': return '⏭ Show Answer';
       case 'reveal': return '⏭ Next';
       case 'board': return '▶ Next Round';
@@ -381,21 +444,21 @@
     var kids = [];
     var label = nextLabel();
     if (label) kids.push(h('button', { class: 'btn', type: 'button', onclick: function () { socket.emit('host:next'); } }, label));
-    if (S.phase === 'ask') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:addTime'); } }, '+10s'));
-    if (S.phase === 'ask' || S.phase === 'reveal') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:pause'); } }, S.paused ? '▶ Resume' : '⏸ Pause'));
-    if (!['lobby', 'final'].includes(S.phase)) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Skip to the next round?')) socket.emit('host:skipRound'); } }, '⏭ Skip Round'));
+    if (S.phase === 'ask') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:addTime'); hostToast('⏱️ +10 seconds added!'); } }, '+10s'));
+    if (S.phase === 'ask') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:pause'); hostToast(S.paused ? '▶️ Timer resumed' : '⏸️ Timer paused'); } }, S.paused ? '▶ Resume' : '⏸ Pause'));
+    if (S.phase === 'ask' || S.phase === 'reveal') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Re-open this question and reset its answers?')) { socket.emit('host:reopen'); hostToast('↺ Question re-opened!'); } } }, '↺ Re-open'));
+    if (!['lobby', 'final'].includes(S.phase)) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Skip to the next round?')) { socket.emit('host:skipRound'); hostToast('⏭️ Skipped to next round'); } } }, '⏭ Skip Round'));
     if (S.phase === 'final') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: downloadCsv }, '⬇️ CSV'));
-    if (S.phase === 'lobby' && offCount > 0) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:kickOffline'); } }, '🧹 Clear Offline (' + offCount + ')'));
+    if (S.phase === 'lobby' && offCount > 0) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:kickOffline'); hostToast('🧹 Offline players cleared'); } }, '🧹 Clear Offline (' + offCount + ')'));
     if (S.phase === 'lobby' && S.players.length > 0) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Remove all players from lobby?')) socket.emit('host:clearLobby'); } }, '🗑️ Clear Lobby'));
     if (S.phase !== 'lobby') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Reset scores and go back to lobby?')) socket.emit('host:reset'); } }, S.phase === 'final' ? '↻ Play Again' : '↻ Reset'));
-    kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:togglePhotos'); } }, S.photoReactsEnabled ? '📷 Photos On' : '📷 Photos Off'));
-    kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { SFX.toggle(); renderCtl(true); } }, SFX.isMuted() ? '🔇 Sound Off' : '🔊 Sound On'));
+    kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:togglePhotos'); hostToast(S.photoReactsEnabled ? '📷 Photo reactions paused' : '📷 Photo reactions ON!'); } }, S.photoReactsEnabled ? '📷 Photos On' : '📷 Photos Off'));
+    kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { var on = SFX.toggle(); renderCtl(true); hostToast(on ? '🔊 Sound ON' : '🔇 Sound muted'); } }, SFX.isMuted() ? '🔇 Sound Off' : '🔊 Sound On'));
     kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: toggleFs }, '⛶ Fullscreen'));
     kids.push(h('a', { class: 'btn ghost', href: '/admin?key=' + encodeURIComponent(key), target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '⚙️ Edit'));
     if (S.phase === 'lobby') {
       var lKey = S.leaderKey || key;
-      if (S.leaders.ready.length) kids.push(h('span', { class: 'info' }, 'Leaders ready: ' + S.leaders.ready.join(', ')));
-      else kids.push(h('span', { class: 'warn' }, 'No Leaders set · '), h('a', { href: '/leaders?key=' + encodeURIComponent(lKey), target: '_blank', rel: 'noopener' }, 'Setup Leaders'));
+
       if (S.defaultKeyWarn) kids.push(h('span', { class: 'warn' }, '⚠️ Default key active'));
     }
     ctl.replaceChildren.apply(ctl, kids);

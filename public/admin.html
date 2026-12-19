@@ -4,26 +4,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5c1018">
-<title>Live Editor · Jesus the Living Bread Church</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f8be00'/%3E%3Ccircle cx='32' cy='32' r='24' fill='%2312486b'/%3E%3Crect x='29' y='14' width='6' height='34' rx='1' fill='%236b3410'/%3E%3Crect x='19' y='22' width='26' height='6' rx='1' fill='%236b3410'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/style.css">
+<title>Live Admin &amp; Editor · JLBC Christian Fellowship</title>
+<link rel="icon" type="image/png" href="/favicon.png?v=3.5">
+<link rel="stylesheet" href="/style.css?v=3.5">
 </head>
 <body class="admin">
 <main id="app" class="wrap"></main>
 <div id="savebar" class="savebar" hidden></div>
-<script src="/common.js"></script>
+<script src="/faces.js?v=3.5"></script>
+<script src="/common.js?v=3.5"></script>
+<script src="/ws-client.js?v=3.5"></script>
 <script>
 (function () {
   'use strict';
-  var h = PaskoUI.h, emblem = PaskoUI.emblem;
+  var h = PaskoUI.h, emblem = PaskoUI.emblem, avatar = PaskoUI.avatar, nameTag = PaskoUI.nameTag;
   var app = document.getElementById('app');
   var savebar = document.getElementById('savebar');
   var params = new URLSearchParams(location.search);
-  var key = params.get('key') || sessionStorage.getItem('jtlb.hostKey') || '';
+  var key = params.get('key') || PaskoUI.safeGet(sessionStorage, 'jtlb.hostKey') || '';
   var content = null;
   var leadersInfo = null;
   var leaderKey = '';
-  var tab = 'settings';
+  var gameStatus = null;
+  var S = null;
+  var socket = null;
+  var wsConnected = false;
+  var tab = 'live';
   var dirty = false;
   var saving = false;
   var statusMsg = '';
@@ -41,6 +47,37 @@
     setTimeout(function () { t.remove(); }, 2800);
   }
 
+  function connectLive() {
+    if (socket || !key) return;
+    socket = window.PaskoWS();
+    socket.on('connect', function () {
+      wsConnected = true;
+      socket.emit('host:hello', { key: key }, function (res) {
+        if (!res || !res.ok) wsConnected = false;
+      });
+    });
+    socket.on('disconnect', function () {
+      wsConnected = false;
+      if (tab === 'live' && content) render();
+    });
+    socket.on('state', function (st) {
+      S = st;
+      gameStatus = {
+        phase: st.phase,
+        round: st.round ? st.round.n : 0,
+        paused: !!st.paused,
+        leaderName: st.q && st.q.leaderName ? st.q.leaderName : null
+      };
+      // Only re-render DOM when on Live tab so editor inputs never lose focus!
+      if (tab === 'live' && content) {
+        render();
+      } else {
+        var pill = document.getElementById('liveStatusPill');
+        if (pill) pill.textContent = statusLabel();
+      }
+    });
+  }
+
   function load() {
     errMsg = '';
     fetch('/api/admin/content?key=' + encodeURIComponent(key))
@@ -55,8 +92,10 @@
         content = d.content;
         leadersInfo = d.leaders;
         leaderKey = d.leaderKey || '';
+        gameStatus = d.gameStatus || null;
         dirty = false;
-        statusMsg = d.inGame ? 'Game running — edits apply next game.' : '✓ Synced with Cloudflare';
+        statusMsg = '✓ Synced with Cloudflare (edits apply live)';
+        connectLive();
         render();
       })
       .catch(function () { errMsg = 'Could not connect to server.'; render(); });
@@ -98,7 +137,7 @@
         if (d && d.ok) {
           content = d.content;
           dirty = false;
-          statusMsg = d.inGame ? '✓ Saved! Will apply on next game.' : '✓ Saved & live now!';
+          statusMsg = d.appliedLive ? '✓ Saved & applied live to running game!' : '✓ Saved & live now!';
           toast(statusMsg);
           render();
         } else {
@@ -127,9 +166,41 @@
       });
   }
 
+  function runAction(action, extra, confirmMsg) {
+    if (confirmMsg && !confirm(confirmMsg)) return;
+    var body = Object.assign({ key: key, action: action }, extra || {});
+    fetch('/api/admin/action', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d && d.ok) {
+          gameStatus = d.gameStatus || gameStatus;
+          var labels = {
+            next: 'Advanced to next step!',
+            skipRound: 'Skipped to next round!',
+            pause: (gameStatus && gameStatus.paused ? 'Timer paused' : 'Timer resumed'),
+            addTime: '+10 seconds added!',
+            reopen: 'Question re-opened & answers reset!',
+            leaderOverride: 'Secret leader answer locked in!',
+            adjustScore: 'Score updated!',
+            kick: 'Player removed!',
+            reset: 'Game reset to Lobby!'
+          };
+          toast('✓ ' + (labels[action] || 'Done!'));
+          if (tab === 'live') render();
+        } else {
+          toast((d && d.error) || 'Action failed.');
+        }
+      })
+      .catch(function () { toast('Could not reach server.'); });
+  }
+
   function markDirty() {
     dirty = true;
-    statusMsg = 'Unsaved changes';
+    statusMsg = 'Unsaved changes (click Save to apply live)';
     renderSavebar();
   }
 
@@ -146,7 +217,7 @@
     var blob = new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'jtlb-fellowship-questions.json';
+    a.download = 'jlbc-fellowship-questions.json';
     a.click();
   }
 
@@ -176,11 +247,28 @@
     inp.click();
   }
 
+  function statusLabel() {
+    var p = (S && S.phase) || (gameStatus && gameStatus.phase) || 'lobby';
+    var rn = (S && S.round && S.round.n) || (gameStatus && gameStatus.round) || 0;
+    var r = rn ? 'Round ' + rn + ' · ' : '';
+    var paused = S ? S.paused : (gameStatus && gameStatus.paused);
+    var lname = (S && S.q && S.q.leaderName) || (gameStatus && gameStatus.leaderName) || 'Leader';
+    if (p === 'lobby') return 'Lobby (' + (S ? S.players.length : 0) + ' joined)';
+    if (p === 'test') return 'Test Round';
+    if (p === 'intro') return r + 'Intro';
+    if (p === 'leader_pick') return r + 'Waiting for ' + lname;
+    if (p === 'ask') return r + (paused ? 'Paused' : 'Answering (' + (S ? S.answeredCount + '/' + S.connectedCount : '…') + ')');
+    if (p === 'reveal') return r + 'Reveal (Manual Next)';
+    if (p === 'board') return r + 'Standings';
+    if (p === 'final') return 'Final Podium';
+    return p;
+  }
+
   function renderAuth() {
     savebar.hidden = true;
     var input = h('input', { class: 'input', type: 'password', placeholder: 'Host key', value: key });
     app.replaceChildren(
-      h('div', { class: 'center' }, emblem('emblem-sm'), h('h1', null, 'Live Game Editor'), h('p', { class: 'sub' }, 'Edit questions & timers right here — no GitHub needed.')),
+      h('div', { class: 'center' }, emblem('emblem-sm'), h('h1', null, 'Live Admin & Editor'), h('p', { class: 'sub' }, 'Monitor players, override leaders, & edit questions live.')),
       h('form', {
         class: 'card col',
         onsubmit: function (e) { e.preventDefault(); key = input.value; load(); }
@@ -188,7 +276,135 @@
         h('p', { class: 'lead' }, 'Enter Host Key:'),
         input,
         errMsg ? h('p', { class: 'err' }, errMsg) : null,
-        h('button', { class: 'btn', type: 'submit' }, 'Open Editor')));
+        h('button', { class: 'btn', type: 'submit' }, 'Open Admin')));
+  }
+
+  function isPlayerLeaderMatch(p, leaderName, leaderFace) {
+    if (!p) return false;
+    if (leaderFace && p.face && p.face.toLowerCase() === leaderFace.toLowerCase()) return true;
+    var ln = String(leaderName || '').trim().toLowerCase();
+    var pn = String(p.name || '').trim().toLowerCase();
+    return !!(ln && pn && (pn === ln || pn.split(/\s+/).indexOf(ln) !== -1));
+  }
+
+  function uniqueR2Leaders() {
+    var seen = {};
+    var out = [];
+    ((content && content.rounds && content.rounds[2] && content.rounds[2].questions) || []).forEach(function (q) {
+      var nm = q.leaderName;
+      if (!nm || seen[nm.toLowerCase()]) return;
+      seen[nm.toLowerCase()] = true;
+      out.push({ name: nm, face: q.leaderFace || nm.toLowerCase(), role: q.leaderRole || '' });
+    });
+    return out;
+  }
+
+  function viewLiveMonitor() {
+    var p = (S && S.phase) || (gameStatus && gameStatus.phase) || 'lobby';
+    var players = (S && S.players) || [];
+    var q = S && S.q;
+    var nextTxt = p === 'lobby' ? '▶ Start Test Round' : p === 'test' ? '▶ Start Round 1' : p === 'intro' ? '▶ Start Round' : p === 'leader_pick' ? '⏭ Skip Leader Q' : p === 'ask' ? '⏭ Show Answer' : p === 'reveal' ? '⏭ Next' : '▶ Next Round';
+
+    var blocks = [];
+
+    // 1. Live Round Controls
+    blocks.push(h('div', { class: 'card admin-live-bar' },
+      h('div', { class: 'admin-live-info' },
+        h('b', null, '🎮 Live Round Controls ' + (wsConnected ? '🟢' : '🟡')),
+        h('span', { class: 'rchip', id: 'liveStatusPill' }, statusLabel())),
+      h('div', { class: 'admin-links' },
+        p !== 'final' ? h('button', { class: 'btn sm', type: 'button', onclick: function () { runAction('next'); } }, nextTxt) : null,
+        (p === 'ask') ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('addTime'); } }, '+10s') : null,
+        (p === 'ask') ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('pause'); } }, (S && S.paused) ? '▶ Resume' : '⏸ Pause') : null,
+        (p === 'ask' || p === 'reveal') ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('reopen', null, 'Re-open this question and reset its answers (and scores if already revealed)?'); } }, '↺ Re-open Question') : null,
+        (p !== 'lobby' && p !== 'final') ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('skipRound', null, 'Skip to the next round?'); } }, '⏭ Skip Round') : null,
+        p !== 'lobby' ? h('button', { class: 'btn sm danger', type: 'button', onclick: function () { runAction('reset', null, 'Reset all scores and return to Lobby?'); } }, '↻ Reset Game') : null)));
+
+    // 2. Emergency Leader Override (only during leader_pick)
+    if (p === 'leader_pick' && q) {
+      blocks.push(h('div', { class: 'card col override-card' },
+        h('div', { class: 'admin-live-info' },
+          h('h2', null, '🚨 Emergency Leader Override · ' + q.leaderName),
+          h('span', { class: 'rchip' }, q.leaderConnected ? '📱 Leader Online' : '⚠️ Leader Not Joined')),
+        h('p', { class: 'sub' }, 'If ' + q.leaderName + ' has phone/Wi-Fi trouble or tells you their answer verbally, tap their pick here to start the question immediately:'),
+        h('p', { style: 'margin:0;font-weight:700' }, q.text),
+        h('div', { class: 'override-grid' }, q.options.map(function (o, idx) {
+          return h('button', {
+            class: 'override-btn', type: 'button',
+            onclick: function () { runAction('leaderOverride', { optionId: o.id }, 'Lock in ' + 'ABCD'[idx] + ' (' + o.label + ') as ' + q.leaderName + '’s secret answer?'); }
+          }, h('span', { class: 'b' }, 'ABCD'[idx]), h('span', null, o.label));
+        }))));
+    }
+
+    // 3. Secret Admin-Only Leader Check (hidden from big screen!)
+    var roster = uniqueR2Leaders();
+    if (roster.length) {
+      var joinedCount = 0;
+      var pills = roster.map(function (L) {
+        var matched = players.find(function (pl) { return isPlayerLeaderMatch(pl, L.name, L.face); });
+        var cls = matched ? (matched.connected ? 'online' : 'offline') : 'missing';
+        if (matched && matched.connected) joinedCount++;
+        var tag = matched ? (matched.connected ? '✅ ' + matched.name : '💤 ' + matched.name + ' (off)') : '⏳ ' + L.name;
+        return h('span', { class: 'leader-pill ' + cls }, avatar({ face: L.face }, 26), ' ', tag);
+      });
+      blocks.push(h('div', { class: 'card col' },
+        h('div', { class: 'admin-live-info' },
+          h('h2', null, '🔒 Secret Leader Check (' + joinedCount + '/' + roster.length + ' online)'),
+          h('span', { class: 'sub' }, 'Admin-only — hidden from projector')),
+        h('div', { class: 'leader-check-grid' }, pills)));
+    }
+
+    // 4. Live Who Answered / Not Answered Yet / Offline
+    if (p === 'ask' || p === 'test') {
+      var answered = [];
+      var waiting = [];
+      var offline = [];
+      players.forEach(function (pl) {
+        if (p === 'ask' && q && q.mode === 'leader' && isPlayerLeaderMatch(pl, q.leaderName, q.leaderFace)) return;
+        if (!pl.connected) offline.push(pl);
+        else if (pl.answered) answered.push(pl);
+        else waiting.push(pl);
+      });
+      blocks.push(h('div', { class: 'card col' },
+        h('h2', null, '📊 Live Answer Monitor · ' + (q ? q.text : '')),
+        h('div', { class: 'live-buckets' },
+          h('div', { class: 'live-bucket waiting' },
+            h('h3', null, '⏳ Not Answered Yet (' + waiting.length + ')'),
+            waiting.length
+              ? h('div', { class: 'chips' }, waiting.map(function (pl) { return h('span', { class: 'chip' }, nameTag(pl, 22)); }))
+              : h('p', { class: 'sub' }, 'Everyone online has answered! 🎉')),
+          h('div', { class: 'live-bucket done' },
+            h('h3', null, '✅ Answered (' + answered.length + ')'),
+            answered.length
+              ? h('div', { class: 'chips' }, answered.map(function (pl) { return h('span', { class: 'chip' }, nameTag(pl, 22)); }))
+              : h('p', { class: 'sub' }, 'Waiting for first tap…')),
+          h('div', { class: 'live-bucket' },
+            h('h3', null, '💤 Offline (' + offline.length + ')'),
+            offline.length
+              ? h('div', { class: 'chips' }, offline.map(function (pl) { return h('span', { class: 'chip off' }, nameTag(pl, 22)); }))
+              : h('p', { class: 'sub' }, 'None')))));
+    }
+
+    // 5. Emergency Player Controls (Score adjust & Kick)
+    var sortedPlayers = players.slice().sort(function (a, b) { return b.score - a.score || a.name.localeCompare(b.name); });
+    blocks.push(h('div', { class: 'card col' },
+      h('div', { class: 'admin-live-info' },
+        h('h2', null, '👥 Players & Emergency Controls (' + players.length + ')'),
+        h('span', { class: 'sub' }, 'Adjust scores or kick duplicate phones')),
+      sortedPlayers.length
+        ? h('div', { class: 'player-ctrl-list' }, sortedPlayers.map(function (pl) {
+            return h('div', { class: 'player-ctrl-row' },
+              h('span', { class: 'player-ctrl-who' + (pl.connected ? '' : ' off') },
+                pl.connected ? '🟢' : '⚪', ' ', nameTag(pl, 26), ' · ', h('b', null, pl.score + ' ⭐')),
+              h('div', { class: 'player-ctrl-btns' },
+                h('button', { class: 'btn xs ghost', type: 'button', onclick: function () { runAction('adjustScore', { pid: pl.pid, delta: -50 }); } }, '−50'),
+                h('button', { class: 'btn xs ghost', type: 'button', onclick: function () { runAction('adjustScore', { pid: pl.pid, delta: 50 }); } }, '+50'),
+                h('button', { class: 'btn xs ghost', type: 'button', onclick: function () { runAction('adjustScore', { pid: pl.pid, delta: 100 }); } }, '+100'),
+                h('button', { class: 'btn xs danger', type: 'button', onclick: function () { runAction('kick', { pid: pl.pid }, 'Kick ' + pl.name + ' from the game?'); } }, 'Kick')));
+          }))
+        : h('p', { class: 'sub' }, 'No players joined yet.')));
+
+    return h('div', { class: 'col' }, blocks);
   }
 
   function fieldText(label, val, onChange, multiline) {
@@ -212,24 +428,21 @@
     var s = content.settings;
     var leadersPath = '/leaders?key=' + encodeURIComponent(leaderKey || key);
     var hostPath = '/host?key=' + encodeURIComponent(key);
-    var readyCount = leadersInfo ? leadersInfo.readyCount : 0;
 
     return h('div', { class: 'col' },
       h('div', { class: 'card col' },
         h('h2', null, '🔗 Quick Links'),
-        h('p', { class: 'sub' }, 'Leaders ready: ' + readyCount + ' / ' + s.leaderSlots + ' · Leaders link uses its own safe key (cannot open Host/Editor).'),
+        h('p', { class: 'sub' }, 'Open the Host projector screen or copy the Player link. Backup /leaders link is optional.'),
         h('div', { class: 'admin-links' },
           h('a', { class: 'btn sm', href: hostPath, target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '📺 Open Host Screen'),
-          h('a', { class: 'btn sm ghost', href: leadersPath, target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '🌟 Open Leaders Setup'),
-          h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { copyLink(leadersPath, 'Leaders'); } }, '📋 Copy Leaders Link'),
-          h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { copyLink('/', 'Player'); } }, '📋 Copy Player Link'))),
+          h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { copyLink('/', 'Player'); } }, '📋 Copy Player Link'),
+          h('a', { class: 'btn sm ghost', href: leadersPath, target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '🌟 Backup Leaders Page'))),
       h('div', { class: 'card col' },
         h('h2', null, '🎄 Title & Timers'),
         h('div', { class: 'field-grid' },
           fieldText('Game Title', b.title, function (v) { b.title = v; }),
-          fieldText('Subtitle / Date', b.subtitle, function (v) { b.subtitle = v; }),
+          fieldText('Subtitle', b.subtitle, function (v) { b.subtitle = v; }),
           fieldNum('Question timer (sec)', s.questionSeconds, 5, 120, function (v) { s.questionSeconds = v; }),
-          fieldNum('Answer reveal (sec)', s.revealSeconds, 3, 30, function (v) { s.revealSeconds = v; }),
           fieldNum('Max players', s.maxPlayers, 4, 200, function (v) { s.maxPlayers = v; }),
           fieldNum('Streak Bonus ⭐ (0 = off)', s.streakBonus, 0, 200, function (v) { s.streakBonus = v; }))),
       h('div', { class: 'card col' },
@@ -269,12 +482,17 @@
     var qCards = R.questions.map(function (q, idx) {
       return h('div', { class: 'qcard' },
         h('div', { class: 'qcard-hdr' },
-          h('b', null, 'Q' + (idx + 1)),
+          h('b', null, 'Q' + (idx + 1) + (rn === 2 && q.leaderName ? ' · 🌟 ' + q.leaderName + (q.leaderRole ? ' (' + q.leaderRole + ')' : '') : '')),
           h('div', { class: 'qcard-actions' },
             idx > 0 ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { move(idx, -1); } }, '↑') : null,
             idx < R.questions.length - 1 ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { move(idx, 1); } }, '↓') : null,
             R.questions.length > 1 ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { R.questions.splice(idx, 1); markDirty(); render(); } }, '🗑️') : null)),
-        fieldText(rn === 2 ? 'Question (use {LEADER} for leader name)' : 'Question', q.text, function (v) { q.text = v; }, true),
+        rn === 2
+          ? h('div', { class: 'field-grid' },
+              fieldText('Assigned Leader Name', q.leaderName || '', function (v) { q.leaderName = v; q.leaderFace = v.trim().toLowerCase(); }),
+              fieldText('Role Label', q.leaderRole || '', function (v) { q.leaderRole = v; }))
+          : null,
+        fieldText('Question', q.text, function (v) { q.text = v; }, true),
         !isR3
           ? h('div', { class: 'opt-grid' }, q.options.map(function (o, i) {
               return h('div', { class: 'opt-in c' + i },
@@ -289,7 +507,10 @@
       if (isR3) R.questions.push({ id: id, text: 'Sino sa kanila ang…' });
       else R.questions.push({
         id: id,
-        text: rn === 2 ? 'New question about {LEADER}…' : 'New question…',
+        leaderName: rn === 2 ? 'Roland' : undefined,
+        leaderFace: rn === 2 ? 'roland' : undefined,
+        leaderRole: rn === 2 ? 'Church Pastor' : undefined,
+        text: rn === 2 ? 'New question about Roland…' : 'New question…',
         options: [
           { id: 'a', label: 'Option A' },
           { id: 'b', label: 'Option B' },
@@ -314,16 +535,17 @@
   }
 
   function renderSavebar() {
-    if (!content) { savebar.hidden = true; return; }
+    if (!content || tab === 'live') { savebar.hidden = true; return; }
     savebar.hidden = false;
     savebar.replaceChildren(
       h('span', { class: dirty ? 'warn' : 'okmsg' }, statusMsg || (dirty ? 'Unsaved changes' : '✓ Synced')),
-      h('button', { class: 'btn sm', type: 'button', disabled: saving, onclick: saveAll }, saving ? 'Saving…' : '💾 Save Changes'));
+      h('button', { class: 'btn sm', type: 'button', disabled: saving, onclick: saveAll }, saving ? 'Saving…' : '💾 Save & Apply Live'));
   }
 
   function render() {
     if (!content) return renderAuth();
     var tabs = [
+      ['live', '🎮 Live Monitor'],
       ['settings', '⚙️ Setup'],
       ['test', '🧪 Test'],
       ['r1', '1️⃣ Round 1 (' + content.rounds[1].questions.length + ')'],
@@ -331,7 +553,8 @@
       ['r3', '3️⃣ Round 3 (' + content.rounds[3].questions.length + ')']
     ];
     var body;
-    if (tab === 'settings') body = viewSettings();
+    if (tab === 'live') body = viewLiveMonitor();
+    else if (tab === 'settings') body = viewSettings();
     else if (tab === 'test') body = viewTestEditor();
     else if (tab === 'r1') body = viewRoundEditor(1);
     else if (tab === 'r2') body = viewRoundEditor(2);
@@ -339,8 +562,8 @@
 
     app.replaceChildren(
       h('div', { class: 'admin-hdr' },
-        h('div', null, h('h1', null, '⚙️ Live Editor'), h('p', { class: 'sub' }, 'Edit & save anytime — live agad sa Cloudflare.')),
-        h('a', { class: 'btn sm ghost', href: '/host?key=' + encodeURIComponent(key), style: 'text-decoration:none' }, '← Host Screen')),
+        h('div', null, h('h1', null, '⚙️ Live Admin & Editor'), h('p', { class: 'sub' }, 'JLBC Christian Fellowship · Edits apply live anytime.')),
+        h('a', { class: 'btn sm ghost', href: '/host?key=' + encodeURIComponent(key), style: 'text-decoration:none' }, '📺 Host Screen')),
       h('div', { class: 'tabs' }, tabs.map(function (t) {
         return h('button', { class: 'tab' + (tab === t[0] ? ' on' : ''), type: 'button', onclick: function () { tab = t[0]; render(); } }, t[1]);
       })),
