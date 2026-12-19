@@ -5,16 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5c1018">
 <title>Christmas Fellowship · JLBC Christian Fellowship (Jesus The Living Bread Church)</title>
-<link rel="icon" type="image/png" href="/favicon.png?v=3.5">
-<link rel="stylesheet" href="/style.css?v=3.5">
+<link rel="icon" type="image/png" href="/favicon.png?v=3.5.3">
+<link rel="stylesheet" href="/style.css?v=3.5.3">
 </head>
 <body class="player">
 <div id="banner" class="banner" hidden style="display:none">⚠️ Offline — reconnecting…</div>
 <main id="app" class="wrap"></main>
 <input id="photoIn" type="file" accept="image/*" capture="user" hidden>
-<script src="/ws-client.js?v=3.5"></script>
-<script src="/faces.js?v=3.5"></script>
-<script src="/common.js?v=3.5"></script>
+<script src="/ws-client.js?v=3.5.3"></script>
+<script src="/faces.js?v=3.5.3"></script>
+<script src="/common.js?v=3.5.3"></script>
 <script>
 (function () {
   'use strict';
@@ -32,6 +32,9 @@
   var draftName = '';
   var joinRefresh = null;
   var replaced = false;
+  var joinedSocket = false;
+  var flushingAnswer = false;
+  var leaderSubmitting = false;
   var pendingAnswer = null; // { qKey, optionId } queued while offline
   var stored = load();
   var draftFace = (stored && stored.face) || '';
@@ -63,15 +66,16 @@
     }, 2400);
   }
   socket.on('connect', function () {
+    joinedSocket = false;
     setBanner(false);
     if (replaced) return;
     if (stored && stored.name) doJoin(stored.name, stored.token, stored.emoji, true, stored.face);
     else render(true);
   });
-  socket.on('disconnect', function () { scheduleBanner(); });
+  socket.on('disconnect', function () { joinedSocket = false; scheduleBanner(); });
   socket.on('connect_error', function () { scheduleBanner(); });
   socket.on('kicked', function () {
-    clearStored(); me = null; pendingAnswer = null;
+    clearStored(); me = null; joinedSocket = false; pendingAnswer = null; leaderSubmitting = false;
     joinError = 'You were removed by the host. Pwede ka ulit sumali.';
     render(true);
   });
@@ -85,20 +89,25 @@
     offset = st.serverNow - Date.now();
     if (me && st.you) me = st.you;
     if (st.branding && st.branding.title) document.title = st.branding.title;
+    if (st.phase !== 'leader_pick') leaderSubmitting = false;
     if (pendingAnswer && pendingAnswer.qKey !== curQKey()) pendingAnswer = null;
     flushPendingAnswer();
     render();
   });
 
   function flushPendingAnswer() {
-    if (!pendingAnswer || !me || !socket.isConnected()) return;
-    if (!S || !['ask', 'test'].includes(S.phase)) { pendingAnswer = null; return; }
+    if (flushingAnswer || !pendingAnswer || !me || !joinedSocket || !socket.isConnected()) return;
+    var okLeader = S && S.phase === 'leader_pick' && S.isSpotlightLeader;
+    if (!S || (!okLeader && !['ask', 'test'].includes(S.phase))) { pendingAnswer = null; return; }
     if (pendingAnswer.qKey !== curQKey()) { pendingAnswer = null; return; }
     var optId = pendingAnswer.optionId;
+    flushingAnswer = true;
     socket.emit('answer', { optionId: optId }, function (res) {
+      flushingAnswer = false;
       if (res && res.ok) {
         pendingAnswer = null;
-        if (S && S.you) S.you.answer = optId;
+        if (res.leaderLocked) toast('🔒 Locked in! Crowd is guessing now…');
+        else if (S && S.you) S.you.answer = optId;
         render(true);
       } else if (!(res && res.offline)) {
         pendingAnswer = null;
@@ -112,6 +121,7 @@
     socket.emit('join', { name: name, token: token, emoji: emoji, face: face || '' }, function (res) {
       if (res && res.ok) {
         replaced = false;
+        joinedSocket = true;
         me = res.you;
         stored = { name: res.you.name, token: res.token, emoji: res.you.emoji, face: res.you.face || '' };
         save(stored);
@@ -214,11 +224,11 @@
     var pend = pendingAnswer ? pendingAnswer.optionId : '';
     switch (S.phase) {
       case 'lobby': return 'lobby|' + S.photoReactsEnabled + '|' + S.players.map(function (p) { return p.name + p.emoji + (p.face || '') + (p.connected ? '' : '~'); }).join(',');
-      case 'test': return 'test|' + (y.answer || '') + '|' + pend;
-      case 'intro': return 'intro|' + S.round.n;
-      case 'leader_pick': return 'leader_pick|' + S.round.n + '|' + q.i + '|' + (S.isSpotlightLeader ? '1' : '0') + '|' + (q.leaderConnected ? '1' : '0') + '|' + S.photoReactsEnabled;
-      case 'ask': return 'ask|' + S.round.n + '|' + q.i + '|' + (S.isSpotlightLeader ? '1' : '0') + '|' + (y.answer || '') + '|' + pend;
-      case 'reveal': return 'reveal|' + S.round.n + '|' + q.i + '|' + (S.isSpotlightLeader ? '1' : '0') + '|' + (y.answer || '') + '|' + y.score + '|' + S.photoReactsEnabled;
+      case 'test': return 'test|' + q.text + '|' + q.options.map(function (o) { return o.label; }).join('|') + '|' + (y.answer || '') + '|' + pend;
+      case 'intro': return 'intro|' + S.round.n + '|' + S.round.title + '|' + S.round.blurb + '|' + S.round.points;
+      case 'leader_pick': return 'leader_pick|' + S.round.n + '|' + q.i + '|' + q.text + '|' + q.options.map(function (o) { return o.label; }).join('|') + '|' + (S.isSpotlightLeader ? '1' : '0') + '|' + (leaderSubmitting ? '1' : '0') + '|' + (q.leaderConnected ? '1' : '0') + '|' + pend + '|' + S.photoReactsEnabled;
+      case 'ask': return 'ask|' + S.round.n + '|' + q.i + '|' + q.text + '|' + q.options.map(function (o) { return o.label; }).join('|') + '|' + (S.isSpotlightLeader ? '1' : '0') + '|' + (y.answer || '') + '|' + pend;
+      case 'reveal': return 'reveal|' + S.round.n + '|' + q.i + '|' + q.text + '|' + (S.isSpotlightLeader ? '1' : '0') + '|' + (y.answer || '') + '|' + y.score + '|' + S.photoReactsEnabled;
       case 'board': return 'board|' + S.round.n + '|' + y.score + '|' + rankOf(me.pid) + '|' + S.photoReactsEnabled;
       case 'final': return 'final|' + y.score + '|' + rankOf(me.pid) + '|' + S.photoReactsEnabled;
     }
@@ -279,58 +289,100 @@
   function viewJoin() {
     var b = brand();
     var maxLen = (S && S.maxNameLength) || 16;
+    var preferEmoji = false;
     var input = h('input', {
       class: 'input', type: 'text', maxlength: maxLen, autocomplete: 'off', autocapitalize: 'words', autocorrect: 'off',
-      spellcheck: 'false', placeholder: 'Your name or nickname', 'aria-label': 'Your name', value: draftName,
-      oninput: function (e) { draftName = e.target.value; faceTouched = faceTouched && !!draftFace && !PaskoUI.faceByName(draftName).exact; refreshFaces(); }
+      spellcheck: 'false', placeholder: 'Your first name or nickname', 'aria-label': 'Your name', value: draftName,
+      oninput: function (e) {
+        draftName = e.target.value;
+        preferEmoji = false;
+        draftFace = '';
+        faceTouched = false;
+        refreshFaces();
+      }
     });
     var takenFaces = {};
-    var suggestBox = h('div', { class: 'col' });
-    var faceGrid = h('div', { class: 'face-grid', role: 'listbox', 'aria-label': 'Pumili ng mukha' });
-    var emojiBox = h('div', { class: 'avatar-pick', style: 'display:none', 'aria-label': 'Pick an emoji' },
-      EMOJIS.map(function (em) {
-        return h('button', {
+    var matchBox = h('div', { class: 'col' });
+    var emojiWrap = h('div', { class: 'col', style: 'display:none' });
+    var emojiLabel = h('p', { class: 'sub', style: 'margin:0' }, 'Welcome! Pumili ng paborito mong icon:');
+    var emojiBox = h('div', { class: 'avatar-pick', 'aria-label': 'Pick an emoji' });
+    emojiWrap.append(emojiLabel, emojiBox);
+
+    function renderEmojiButtons() {
+      emojiBox.textContent = '';
+      EMOJIS.forEach(function (em) {
+        emojiBox.append(h('button', {
           class: 'av-btn' + (!draftFace && draftEmoji === em ? ' on' : ''), type: 'button',
-          onclick: function () { draftEmoji = em; draftFace = ''; faceTouched = true; render(true); }
-        }, em);
-      }));
-    var moreBtn = h('button', { class: 'linkbtn face-more', type: 'button',
-      onclick: function () { emojiBox.style.display = emojiBox.style.display === 'none' ? '' : 'none'; } },
-      'Bisita? Walang mukha mo? Pumili ng emoji');
+          onclick: function () { draftEmoji = em; draftFace = ''; faceTouched = true; preferEmoji = true; refreshFaces(); }
+        }, em));
+      });
+    }
+
     function pickFace(f) {
       if (takenFaces[f.id]) return;
-      draftFace = f.id; faceTouched = true;
-      if (!draftName.trim()) { draftName = f.name; input.value = f.name; }
+      draftFace = f.id;
+      faceTouched = true;
+      preferEmoji = false;
+      if (!draftName.trim() || draftName.trim().length < f.name.length) {
+        draftName = f.name;
+        input.value = f.name;
+      }
       joinError = '';
       refreshFaces();
     }
+
     function refreshFaces() {
       takenFaces = {};
       ((S && S.players) || []).forEach(function (p) { if (p.face) takenFaces[p.face] = true; });
-      var m = PaskoUI.faceByName(draftName);
-      if (!faceTouched) draftFace = (m.exact && !takenFaces[m.exact.id]) ? m.exact.id : '';
       if (draftFace && takenFaces[draftFace]) draftFace = '';
-      var list = PaskoUI.filterFaces(draftName);
-      faceGrid.textContent = '';
-      list.forEach(function (f) {
-        var taken = !!takenFaces[f.id];
-        faceGrid.append(h('button', {
-          class: 'face-btn' + (draftFace === f.id ? ' on' : '') + (taken ? ' taken' : ''), type: 'button',
-          role: 'option', 'aria-selected': draftFace === f.id ? 'true' : 'false', disabled: taken ? true : false,
-          onclick: function () { pickFace(f); }
-        }, avatar({ face: f.id }, 48), h('span', null, f.name)));
-      });
-      suggestBox.textContent = '';
-      if (m.suggest && draftFace !== m.suggest.id && !takenFaces[m.suggest.id]) {
-        suggestBox.append(h('button', { class: 'btn ghost face-suggest', type: 'button',
-          onclick: function () { draftName = m.suggest.name; input.value = m.suggest.name; faceTouched = false; draftFace = m.suggest.id; refreshFaces(); }
-        }, avatar({ face: m.suggest.id }, 32), ' Ikaw ba si ' + m.suggest.name + '?'));
+
+      var trimmed = draftName.trim();
+      var m = PaskoUI.matchFaces(trimmed);
+      var avail = m.candidates.filter(function (f) { return !takenFaces[f.id]; });
+
+      matchBox.textContent = '';
+      var showEmoji = false;
+
+      if (draftFace) {
+        var picked = PaskoUI.FACES.filter(function (f) { return f.id === draftFace; })[0];
+        matchBox.append(
+          h('div', { class: 'face-confirmed' },
+            avatar({ face: draftFace }, 56),
+            h('div', { style: 'text-align:left;flex:1' },
+              h('b', null, '✓ Ikaw si ' + (picked ? picked.name : draftName) + '!'),
+              h('div', { class: 'sub' }, 'Ready na ang avatar mo.')),
+            h('button', {
+              class: 'linkbtn', type: 'button', style: 'font-size:0.85rem',
+              onclick: function () { draftFace = ''; preferEmoji = true; refreshFaces(); }
+            }, 'Hindi ako ito')));
+      } else if (!preferEmoji && avail.length > 0) {
+        var shown = m.exact && !takenFaces[m.exact.id]
+          ? [m.exact].concat(avail.filter(function (f) { return f.id !== m.exact.id; })).slice(0, 4)
+          : avail.slice(0, 4);
+        shown.forEach(function (f) {
+          matchBox.append(h('button', {
+            class: 'btn ghost face-suggest', type: 'button',
+            onclick: function () { pickFace(f); }
+          }, avatar({ face: f.id }, 40), ' Ikaw ba si ' + f.name + '?'));
+        });
+        matchBox.append(h('button', {
+          class: 'linkbtn face-more', type: 'button',
+          onclick: function () { draftFace = ''; preferEmoji = true; refreshFaces(); }
+        }, 'Hindi ako ito / Bisita ako — pumili ng icon'));
+      } else if (trimmed.length >= 2 || preferEmoji) {
+        showEmoji = true;
+        emojiLabel.textContent = preferEmoji
+          ? 'Welcome, bisita! Pumili ng paborito mong icon:'
+          : 'Welcome! Pumili ng paborito mong icon:';
       }
+
+      emojiWrap.style.display = showEmoji ? '' : 'none';
+      if (showEmoji) renderEmojiButtons();
       if (btnEl) { btnEl.textContent = ''; btnEl.append(avatar({ face: draftFace, emoji: draftEmoji }, 28), ' Join Game!'); }
     }
+
     var btnEl = null;
     joinRefresh = refreshFaces;
-    var picker = h('div', { class: 'col' }, suggestBox, faceGrid, moreBtn, emojiBox);
     var err = h('p', { class: 'err', role: 'alert' }, joinError);
     var btn = h('button', { class: 'btn', type: 'submit' }, 'Join Game!');
     btnEl = btn;
@@ -343,6 +395,7 @@
         socket.emit('join', { name: draftName, emoji: draftEmoji, face: draftFace }, function (res) {
           btn.disabled = false;
           if (res && res.ok) {
+            joinedSocket = true;
             me = res.you;
             stored = { name: res.you.name, token: res.token, emoji: res.you.emoji, face: res.you.face || '' };
             save(stored);
@@ -356,7 +409,7 @@
           }
         });
       }
-    }, input, h('p', { class: 'sub' }, 'Pick your icon:'), picker, err, btn);
+    }, input, matchBox, emojiWrap, err, btn);
     return h('div', { class: 'stack' },
       h('div', { class: 'center' }, emblem('emblem-sm'), h('h1', null, b.title), h('p', { class: 'sub' }, b.subtitle)),
       h('div', { class: 'card col' },
@@ -399,17 +452,20 @@
   function choose(id) {
     var isLeaderPick = S && S.phase === 'leader_pick' && S.isSpotlightLeader;
     if (!S || (!isLeaderPick && S.phase !== 'ask' && S.phase !== 'test')) return;
+    if (isLeaderPick && leaderSubmitting) return;
     if (navigator.vibrate) navigator.vibrate(20);
     var qKey = curQKey();
     if (S.you && !isLeaderPick) S.you.answer = id;
-    if (!socket.isConnected()) {
+    if (!socket.isConnected() || !joinedSocket) {
       pendingAnswer = { qKey: qKey, optionId: id };
       render(true);
       return;
     }
     pendingAnswer = null;
-    if (!isLeaderPick) render(true);
+    if (isLeaderPick) leaderSubmitting = true;
+    render(true);
     socket.emit('answer', { optionId: id }, function (res) {
+      if (isLeaderPick) leaderSubmitting = false;
       if (res && res.ok) {
         if (res.leaderLocked) toast('🔒 Locked in! Crowd is guessing now…');
         return;
@@ -419,20 +475,34 @@
         render(true);
       } else {
         toast((res && res.error) || 'Could not send. Try again.');
+        render(true);
       }
     });
   }
 
   function viewTest() {
     var a = (pendingAnswer && pendingAnswer.optionId) || (S.you && S.you.answer);
-    var statusText = pendingAnswer
-      ? '⏳ Offline — auto-sends pagbalik ng signal…'
-      : a ? '✓ Connected! Pwede pa magpalit.' : 'Tap any answer to test your phone.';
+    var optIdx = a ? S.q.options.findIndex(function (o) { return o.id === a; }) : -1;
+    var optObj = optIdx >= 0 ? S.q.options[optIdx] : null;
+    var feedback;
+    if (pendingAnswer) {
+      feedback = h('div', { class: 'test-confirm pending' },
+        h('b', null, '⏳ Offline — auto-sends pagbalik ng signal…'));
+    } else if (optObj) {
+      feedback = h('div', { class: 'test-confirm ok' },
+        h('div', { class: 'test-confirm-top' }, '✅ CONNECTED! Gumagana ang phone mo!'),
+        h('div', { class: 'test-confirm-pick' },
+          h('span', { class: 'badge c' + optIdx }, 'ABCD'[optIdx]), ' ', optObj.label),
+        h('div', { class: 'sub' }, 'Pwede ka pang mag-tap ng ibang letter para i-test.'));
+    } else {
+      feedback = h('div', { class: 'test-confirm wait' },
+        h('b', null, '👆 Tap any button above para ma-test ang phone mo!'));
+    }
     return h('div', { class: 'stack' }, topbar(),
-      h('div', { class: 'qmeta' }, 'TEST ROUND · Practice lang'),
+      h('div', { class: 'qmeta' }, '🧪 TEST ROUND · Phone Check'),
       h('div', { class: 'qtext' }, S.q.text),
       optionButtons(a, true),
-      h('div', { class: 'status' + (pendingAnswer ? ' pending' : a ? ' ok' : '') }, statusText));
+      feedback);
   }
 
   function viewIntro() {
@@ -457,8 +527,11 @@
             h('div', { style: 'text-align:left' }, h('b', null, q.leaderName), q.leaderRole ? h('div', { class: 'sub' }, q.leaderRole) : null)),
           h('p', { class: 'sub' }, 'Tap your secret answer! The crowd will guess it next. 🤫')),
         h('div', { class: 'qtext' }, q.text),
-        optionButtons(null, true),
-        h('div', { class: 'status ok' }, '🤫 Ikaw lang ang nakakakita ng buttons ngayon.'));
+        optionButtons(pendingAnswer ? pendingAnswer.optionId : null, !leaderSubmitting),
+        h('div', { class: 'status' + (pendingAnswer ? ' pending' : ' ok') },
+          pendingAnswer ? '⏳ Offline — auto-locks pagbalik ng signal…'
+            : leaderSubmitting ? '⏳ Locking in your secret answer…'
+            : '🤫 Ikaw lang ang nakakakita ng buttons ngayon.'));
     }
     return h('div', { class: 'stack' }, topbar(),
       h('div', { class: 'card center col leader-wait' },

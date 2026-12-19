@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5c1018">
 <title>Live Admin &amp; Editor · JLBC Christian Fellowship</title>
-<link rel="icon" type="image/png" href="/favicon.png?v=3.5">
-<link rel="stylesheet" href="/style.css?v=3.5">
+<link rel="icon" type="image/png" href="/favicon.png?v=3.5.3.2">
+<link rel="stylesheet" href="/style.css?v=3.5.3.2">
 </head>
 <body class="admin">
 <main id="app" class="wrap"></main>
 <div id="savebar" class="savebar" hidden></div>
-<script src="/faces.js?v=3.5"></script>
-<script src="/common.js?v=3.5"></script>
-<script src="/ws-client.js?v=3.5"></script>
+<script src="/faces.js?v=3.5.3.2"></script>
+<script src="/common.js?v=3.5.3.2"></script>
+<script src="/ws-client.js?v=3.5.3.2"></script>
 <script>
 (function () {
   'use strict';
@@ -49,18 +49,24 @@
 
   function connectLive() {
     if (socket || !key) return;
-    socket = window.PaskoWS();
+    socket = window.io({ reconnectionDelayMax: 3000 });
     socket.on('connect', function () {
       wsConnected = true;
       socket.emit('host:hello', { key: key }, function (res) {
-        if (!res || !res.ok) wsConnected = false;
+        wsConnected = !!(res && res.ok);
+        if (tab === 'live' && content) render();
       });
     });
     socket.on('disconnect', function () {
       wsConnected = false;
       if (tab === 'live' && content) render();
     });
+    socket.on('connect_error', function () {
+      wsConnected = false;
+      if (tab === 'live' && content) render();
+    });
     socket.on('state', function (st) {
+      wsConnected = true;
       S = st;
       gameStatus = {
         phase: st.phase,
@@ -310,7 +316,7 @@
     // 1. Live Round Controls
     blocks.push(h('div', { class: 'card admin-live-bar' },
       h('div', { class: 'admin-live-info' },
-        h('b', null, '🎮 Live Round Controls ' + (wsConnected ? '🟢' : '🟡')),
+        h('span', { style: 'display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap' }, h('b', null, '🎮 Live Round Controls ' + (wsConnected ? '🟢' : '🟡')), !wsConnected && socket ? h('button', { class: 'btn xs ghost', type: 'button', onclick: function () { socket.forceReconnect(); toast('Reconnecting…'); } }, '🔄 Reconnect') : null),
         h('span', { class: 'rchip', id: 'liveStatusPill' }, statusLabel())),
       h('div', { class: 'admin-links' },
         p !== 'final' ? h('button', { class: 'btn sm', type: 'button', onclick: function () { runAction('next'); } }, nextTxt) : null,

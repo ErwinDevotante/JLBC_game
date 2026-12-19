@@ -558,3 +558,37 @@ body.admin { font-size: 16px; }
 .player-ctrl-who { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
 .player-ctrl-btns { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .btn.xs { min-height: 30px; padding: 0 9px; font-size: 0.8rem; border-radius: 8px; }
+
+/* ---- v3.5.3 Smart Join & Test Round Feedback ---- */
+.face-confirmed {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px;
+  border: 2px solid var(--mint); background: rgba(82, 229, 154, 0.14);
+}
+.face-suggest {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  border-color: var(--gold); background: rgba(248, 190, 0, 0.14);
+}
+.test-confirm {
+  padding: 14px 16px; border-radius: 16px; text-align: center;
+  display: flex; flex-direction: column; gap: 6px; align-items: center;
+  border: 2.5px solid rgba(255, 247, 230, 0.25); background: rgba(14, 24, 40, 0.82);
+}
+.test-confirm.ok {
+  border-color: var(--mint); background: rgba(30, 132, 73, 0.34);
+  box-shadow: 0 0 0 3px rgba(82, 229, 154, 0.22);
+}
+.test-confirm.wait { border-color: var(--gold); background: rgba(248, 190, 0, 0.14); color: var(--gold-hi); }
+.test-confirm.pending { border-color: #ffd95e; color: #ffd95e; }
+.test-confirm-top { font-weight: 800; font-size: 1.05rem; color: var(--mint); }
+.test-confirm-pick { display: inline-flex; align-items: center; gap: 8px; font-weight: 800; font-size: 1.08rem; }
+.test-confirm-pick .badge {
+  width: 28px; height: 28px; border-radius: 50%; display: inline-grid; place-items: center;
+  font-size: 0.9rem; font-weight: 800; background: var(--c); color: var(--t);
+}
+.test-pick-pill {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 2px 8px; border-radius: 999px; font-weight: 800; font-size: 0.85em;
+  background: var(--c); color: var(--t);
+}
+.test-pick-pill.wait { background: rgba(255, 247, 230, 0.14); color: var(--cream-dim); }
+.ocard.test-has-votes { border-color: rgba(248, 190, 0, 0.65); }

@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Christmas Fellowship · Host Screen</title>
-<link rel="icon" type="image/png" href="/favicon.png?v=3.5">
-<link rel="stylesheet" href="/style.css?v=3.5">
+<link rel="icon" type="image/png" href="/favicon.png?v=3.5.3">
+<link rel="stylesheet" href="/style.css?v=3.5.3">
 </head>
 <body class="host">
 <div id="offlineBar" class="host-offline" hidden style="display:none"><span>⚠️ Connection paused — reconnecting…</span><button type="button" id="retryWsBtn" class="retry-pill">Retry now</button></div>
@@ -14,10 +14,10 @@
 <div id="fx" aria-hidden="true"></div>
 <canvas id="confetti" hidden></canvas>
 <div class="ctl" id="ctl"></div>
-<script src="/ws-client.js?v=3.5"></script>
-<script src="/faces.js?v=3.5"></script>
-<script src="/common.js?v=3.5"></script>
-<script src="/sfx.js?v=3.5"></script>
+<script src="/ws-client.js?v=3.5.3"></script>
+<script src="/faces.js?v=3.5.3"></script>
+<script src="/common.js?v=3.5.3"></script>
+<script src="/sfx.js?v=3.5.3"></script>
 <script>
 (function () {
   'use strict';
@@ -174,11 +174,11 @@
     var q = S.q, r = S.round, b = brand();
     switch (S.phase) {
       case 'lobby': return 'lobby|' + b.title + '|' + b.subtitle + '|' + (cfg ? cfg.playerUrl : '') + '|' + S.players.map(function (p) { return p.pid + p.name + p.emoji + (p.face || '') + p.connected; }).join(',');
-      case 'test': return 'test|' + S.players.map(function (p) { return p.pid + p.connected + p.answered; }).join(',') + '|' + JSON.stringify(S.counts);
-      case 'intro': return 'intro|' + r.n + '|' + r.title;
-      case 'leader_pick': return 'leader_pick|' + r.n + '|' + q.i + '|' + q.leaderName + '|' + (q.leaderConnected ? '1' : '0');
-      case 'ask': return 'ask|' + r.n + '|' + q.i + '|' + q.text;
-      case 'reveal': return 'reveal|' + r.n + '|' + q.i;
+      case 'test': return 'test|' + q.text + '|' + q.options.map(function (o) { return o.label; }).join('|') + '|' + S.players.map(function (p) { return p.pid + p.connected + p.answered + (p.testPick || ''); }).join(',') + '|' + JSON.stringify(S.counts);
+      case 'intro': return 'intro|' + r.n + '|' + r.title + '|' + r.blurb + '|' + r.points;
+      case 'leader_pick': return 'leader_pick|' + r.n + '|' + q.i + '|' + q.text + '|' + q.leaderName + '|' + (q.leaderConnected ? '1' : '0');
+      case 'ask': return 'ask|' + r.n + '|' + q.i + '|' + q.text + '|' + q.options.map(function (o) { return o.label; }).join('|');
+      case 'reveal': return 'reveal|' + r.n + '|' + q.i + '|' + q.text;
       case 'board': return 'board|' + r.n + '|' + S.players.map(function (p) { return p.pid + ':' + p.score + ':' + p.streak; }).join(',');
       case 'final': return 'final|' + S.players.map(function (p) { return p.pid + ':' + p.score; }).join(',');
     }
@@ -247,20 +247,29 @@
     var q = S.q;
     var total = S.players.length;
     var ok = S.players.filter(function (p) { return p.answered; }).length;
-    var max = Math.max(1, Math.max.apply(null, q.options.map(function (o) { return S.counts[o.id] || 0; })));
+    var denom = Math.max(1, ok);
     var bars = q.options.map(function (o, i) {
       var c = S.counts[o.id] || 0;
-      return h('div', { class: 'ocard c' + i },
-        h('div', { class: 'bar', style: 'width:' + (c / max * 100) + '%' }),
-        h('span', { class: 'badge' }, 'ABCD'[i]), h('span', { class: 'label' }, o.label), h('div', { class: 'cnt' }, String(c)));
+      var pct = ok ? Math.round(c / denom * 100) : 0;
+      return h('div', { class: 'ocard c' + i + (c > 0 ? ' test-has-votes' : '') },
+        h('div', { class: 'bar', style: 'width:' + pct + '%' }),
+        h('span', { class: 'badge' }, 'ABCD'[i]),
+        h('span', { class: 'label' }, o.label),
+        h('div', { class: 'cnt' }, String(c), h('small', null, pct + '%')));
     });
+    var optIdxById = {};
+    q.options.forEach(function (o, idx) { optIdxById[o.id] = idx; });
     var chips = S.players.map(function (p) {
-      return h('span', { class: 'pchip' + (p.answered ? ' ok' : '') + (p.connected ? '' : ' off') }, (p.answered ? '✓ ' : '… '), nameTag(p, 36));
+      var idx = p.testPick && optIdxById[p.testPick] != null ? optIdxById[p.testPick] : -1;
+      var pickBadge = idx >= 0
+        ? h('span', { class: 'test-pick-pill c' + idx }, '✓ ' + 'ABCD'[idx])
+        : h('span', { class: 'test-pick-pill wait' }, '⏳');
+      return h('span', { class: 'pchip' + (p.answered ? ' ok' : '') + (p.connected ? '' : ' off') }, pickBadge, ' ', nameTag(p, 36));
     });
     return h('div', { class: 'stage' },
-      h('div', { class: 'hdr' }, h('div', { class: 'hdr-brand' }, emblem('emblem-hdr'), h('span', { class: 'rchip' }, 'TEST ROUND · Practice lang')), h('span', { class: 'pts' }, ok + ' / ' + total + ' ✓ ready')),
+      h('div', { class: 'hdr' }, h('div', { class: 'hdr-brand' }, emblem('emblem-hdr'), h('span', { class: 'rchip' }, '🧪 TEST ROUND · Phone Check')), h('span', { class: 'pts' }, ok + ' / ' + total + ' ✓ ready')),
       h('div', { class: 'qtext' }, q.text),
-      h('div', { class: 'grid', style: 'flex:none;height:30vh' }, bars),
+      h('div', { class: 'grid', style: 'flex:none;height:32vh' }, bars),
       h('div', { class: 'pgrid' }, chips));
   }
 

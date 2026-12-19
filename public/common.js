@@ -3,7 +3,7 @@
   'use strict';
 
   var EMOJIS = [
-    '⭐', '🕊️', '✝️', '📖', '🕯️', '🌟', '🎄', '🔔', '🎁', '🎶',
+    '⭐', '🕊️', '✝️', '📖', '🌟', '🎄', '🔔', '🎁', '🎶',
     '👼', '🐑', '👑', '🍞', '❤️', '🙌', '✨', '🎵', '🌿', '💛'
   ];
   var REACTIONS = ['🙌', '❤️', '😂', '👏', '🔥', '✝️'];
@@ -137,11 +137,38 @@
     return out.length ? out : FACES;
   }
 
+  // Detect matching faces as user types (checks all words, e.g. "Pastor Roland" -> Roland)
+  function matchFaces(typed) {
+    var raw = String(typed || '').trim();
+    if (raw.length < 2) return { exact: null, candidates: [] };
+    var words = raw.split(/\s+/).map(norm).filter(function (w) { return w.length >= 2; });
+    if (!words.length) return { exact: null, candidates: [] };
+    var exact = null;
+    var seen = {};
+    var candidates = [];
+    FACES.forEach(function (f) {
+      var k = norm(f.name);
+      for (var i = 0; i < words.length; i++) {
+        var w = words[i];
+        if (k === w) {
+          if (!exact) exact = f;
+          if (!seen[f.id]) { seen[f.id] = true; candidates.push(f); }
+          break;
+        }
+        if (k.indexOf(w) === 0 || (w.length >= 3 && k.indexOf(w) !== -1)) {
+          if (!seen[f.id]) { seen[f.id] = true; candidates.push(f); }
+          break;
+        }
+      }
+    });
+    return { exact: exact, candidates: candidates };
+  }
+
   // Avatar element: mukha kung meron, kung wala ay emoji.
   function avatar(p, size) {
     size = size || 28;
     if (p && p.face && FACE_BY_ID[p.face]) {
-      var src = '/avatars/' + (size <= 80 ? 'thumb/' : '') + p.face + '.png?v=3.5';
+      var src = '/avatars/' + (size <= 80 ? 'thumb/' : '') + p.face + '.png?v=3.5.3';
       var img = h('img', { class: 'face', src: src, alt: '', width: size, height: size, draggable: 'false' });
       img.addEventListener('error', function () {
         var sp = h('span', { class: 'emo', style: 'font-size:' + Math.round(size * 0.8) + 'px' }, (p && p.emoji) || '⭐');
@@ -160,6 +187,7 @@
     FACES: FACES,
     faceByName: faceByName,
     filterFaces: filterFaces,
+    matchFaces: matchFaces,
     avatar: avatar,
     nameTag: nameTag,
     emblem: emblem,

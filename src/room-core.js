@@ -3,7 +3,7 @@ import { FACE_IDS } from './avatars.js';
 
 // Christian Christmas Fellowship avatars
 export const EMOJIS = [
-  '⭐', '🕊️', '✝️', '📖', '🕯️', '🌟', '🎄', '🔔', '🎁', '🎶',
+  '⭐', '🕊️', '✝️', '📖', '🌟', '🎄', '🔔', '🎁', '🎶',
   '👼', '🐑', '👑', '🍞', '❤️', '🙌', '✨', '🎵', '🌿', '💛'
 ];
 
@@ -690,9 +690,14 @@ export class PaskoRoomCore {
     this.game.lastPreReveal = null;
     this.game.answers = new Map();
     this.game.paused = false;
-    this.game.phase = 'ask';
-    this.game.timerTotal = this.S.questionSeconds * 1000;
-    await this.setDeadline(Date.now() + this.game.timerTotal);
+    if (this.game.cur.mode === 'leader' && !this.game.cur.truthId) {
+      this.game.phase = 'leader_pick';
+      this.game.timerTotal = 0;
+    } else {
+      this.game.phase = 'ask';
+      this.game.timerTotal = this.S.questionSeconds * 1000;
+      await this.setDeadline(Date.now() + this.game.timerTotal);
+    }
     await this.persist();
     this.broadcast();
     return true;
@@ -890,7 +895,8 @@ export class PaskoRoomCore {
       gain: p.roundGain,
       streak: p.streak || 0,
       connected: p.connected,
-      answered: this.game.answers.has(p.pid)
+      answered: this.game.answers.has(p.pid),
+      testPick: this.game.phase === 'test' ? (this.game.answers.get(p.pid) || '') : ''
     }));
     const cur = this.game.cur;
     const meta = this.liveContent.rounds[this.game.round] || null;

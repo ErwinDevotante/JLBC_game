@@ -24,12 +24,12 @@ export function getContent(env = {}) {
     leaderDefaultNames: ['Roland', 'Jorenz', 'Femy', 'Ian', 'Mercy'],
 
     test: {
-      text: 'Test muna! Ano ang pinaka-gusto mo sa Pasko?',
+      text: 'Test muna! Kumusta ang gising mo kaninang umaga?',
       options: [
-        { id: 'a', label: 'Carols at worship' },
-        { id: 'b', label: 'Pagsasama ng church family' },
-        { id: 'c', label: 'Regalo at sorpresa' },
-        { id: 'd', label: 'Handaan' }
+        { id: 'a', label: 'Maaga at excited! ☀️' },
+        { id: 'b', label: 'Alarm × 5 bago bumangon ⏰' },
+        { id: 'c', label: 'Nagmadali pero umabot! 🏃' },
+        { id: 'd', label: 'Antok pa pero nandito na 😴' }
       ]
     },
 

@@ -499,6 +499,33 @@ async function main() {
     assert.ok(players[1].ws.sent.some((m) => m.ev === 'kicked'));
   });
 
+
+  await test('v3.5.1 admin.html uses window.io() from ws-client.js for realtime WebSocket', async () => {
+    const rootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+    const admHtml = fs.readFileSync(path.join(rootDir, 'admin.html'), 'utf8');
+    assert.ok(admHtml.includes('window.io('), 'admin.html must call window.io()');
+    assert.ok(!admHtml.includes('PaskoWS'), 'admin.html must not reference undefined PaskoWS');
+  });
+
+
+  await test('v3.5.3 no candle emoji & testPick only exposed during test phase', async () => {
+    const rootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+    const cmJs = fs.readFileSync(path.join(rootDir, 'common.js'), 'utf8');
+    assert.ok(!cmJs.includes('🕯️'), 'common.js must not include candle emoji');
+    const rcJs = fs.readFileSync(path.join(rootDir, '..', 'src', 'room-core.js'), 'utf8');
+    assert.ok(!rcJs.includes('🕯️'), 'room-core.js must not include candle emoji');
+
+    const { room, host, players } = await fresh(2);
+    await sendEv(room, host, 'host:next', {}, false); // test
+    await sendEv(room, players[0].ws, 'answer', { optionId: 'b' });
+    assert.equal(lastState(host).players.find((p) => p.pid === players[0].pid).testPick, 'b');
+
+    await sendEv(room, host, 'host:next', {}, false); // R1 intro
+    await sendEv(room, host, 'host:next', {}, false); // R1 Q1 ask
+    await sendEv(room, players[0].ws, 'answer', { optionId: 'a' });
+    assert.equal(lastState(host).players.find((p) => p.pid === players[0].pid).testPick, '', 'testPick must stay hidden in real rounds');
+  });
+
   console.log(`\n✅ All ${passed} regression tests passed!`);
 }
 
