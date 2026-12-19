@@ -1,13 +1,13 @@
 {
-  "name": "pasko-game-cloudflare",
-  "version": "1.0.0",
+  "name": "jtlb-christmas-fellowship",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "Church Christmas party game hosted on Cloudflare Workers + Durable Objects.",
+  "description": "Jesus the Living Bread Church Christmas Fellowship live game on Cloudflare Workers + Durable Objects.",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node test/simulate.mjs"
+    "test": "node test/simulate.mjs && node test/regression.mjs"
   },
   "dependencies": {
     "uqr": "^0.1.3"

@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Jesus the Living Bread Church · Host</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%AD%90%3C/text%3E%3C/svg%3E">
+<title>Christmas Fellowship · Host Screen</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f8be00'/%3E%3Ccircle cx='32' cy='32' r='24' fill='%2312486b'/%3E%3Crect x='29' y='14' width='6' height='34' rx='1' fill='%236b3410'/%3E%3Crect x='19' y='22' width='26' height='6' rx='1' fill='%236b3410'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body class="host">
+<div id="offlineBar" class="host-offline" hidden>⚠️ Offline — reconnecting…</div>
 <div id="root"></div>
 <div id="fx" aria-hidden="true"></div>
 <canvas id="confetti" hidden></canvas>
@@ -18,27 +19,45 @@
 <script>
 (function () {
   'use strict';
-  var h = PaskoUI.h, parol = PaskoUI.parol, SFX = window.PaskoSFX;
+  var h = PaskoUI.h, emblem = PaskoUI.emblem, SFX = window.PaskoSFX;
   var root = document.getElementById('root');
   var fx = document.getElementById('fx');
   var ctl = document.getElementById('ctl');
+  var offlineBar = document.getElementById('offlineBar');
   var params = new URLSearchParams(location.search);
-  var key = params.get('key') || sessionStorage.getItem('pasko.hostKey') || '';
-  var S = null, offset = 0, lastSig = null, cfg = null, authed = false, authError = false;
+  var key = params.get('key') || sessionStorage.getItem('jtlb.hostKey') || '';
+  var S = null, offset = 0, lastSig = null, cfg = null, authed = false, authError = '', online = false;
   var prevPhase = null, prevPlayerCount = 0, lastTickSec = -1;
   var socket = io({ reconnectionDelayMax: 3000 });
 
   fetch('/api/config').then(function (r) { return r.json(); }).then(function (c) { cfg = c; lastSig = null; render(); }).catch(function () {});
 
-  socket.on('connect', function () { if (key) hello(); else render(); });
-  socket.on('disconnect', function () { authed = false; lastSig = null; render(); });
+  socket.on('connect', function () {
+    online = true;
+    offlineBar.hidden = true;
+    if (key) hello();
+    else render();
+  });
+  socket.on('disconnect', function () {
+    online = false;
+    // Keep current question visible on projector! Just show top offline banner.
+    if (authed) offlineBar.hidden = false;
+  });
+  socket.on('connect_error', function () {
+    online = false;
+    if (authed) offlineBar.hidden = false;
+  });
 
   function hello() {
     socket.emit('host:hello', { key: key }, function (res) {
+      if (res && res.offline) return;
       authed = !!(res && res.ok);
-      authError = !authed;
+      authError = res && res.rateLimited
+        ? 'Too many wrong attempts. Wait a few minutes.'
+        : (!authed ? 'Wrong host key. Try again.' : '');
       if (authed) {
-        try { sessionStorage.setItem('pasko.hostKey', key); } catch (e) {}
+        offlineBar.hidden = !online;
+        try { sessionStorage.setItem('jtlb.hostKey', key); } catch (e) {}
       }
       lastSig = null;
       render();
@@ -46,9 +65,7 @@
   }
 
   socket.on('state', function (st) {
-    if (authed && st.phase === 'lobby' && st.players.length > prevPlayerCount && prevPlayerCount > 0) {
-      SFX.join();
-    }
+    if (authed && st.phase === 'lobby' && st.players.length > prevPlayerCount && prevPlayerCount > 0) SFX.join();
     prevPlayerCount = st.players.length;
     if (authed && prevPhase && prevPhase !== st.phase) {
       if (st.phase === 'intro') SFX.round();
@@ -62,16 +79,31 @@
     render();
   });
 
+  // High-visibility Floating Emoji Reaction
   socket.on('react', function (r) {
     if (!authed || !r || !r.emoji) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    if (fx.childElementCount > 24) fx.firstElementChild.remove();
-    var left = 8 + Math.random() * 84;
+    if (fx.childElementCount > 22) fx.firstElementChild.remove();
+    var left = 8 + Math.random() * 82;
     var el = h('div', { class: 'float-react', style: 'left:' + left + '%' },
       h('span', { class: 'em' }, r.emoji),
-      r.name ? h('span', { class: 'nm' }, r.name) : null);
+      r.name ? h('span', { class: 'nm' }, (r.avatar ? r.avatar + ' ' : '') + r.name) : null);
     fx.append(el);
-    setTimeout(function () { el.remove(); }, 3300);
+    setTimeout(function () { el.remove(); }, 3900);
+  });
+
+  // Quick Picture Reaction (Polaroid card on projector!)
+  socket.on('reactPhoto', function (r) {
+    if (!authed || !r || !r.img) return;
+    if (fx.childElementCount > 18) fx.firstElementChild.remove();
+    SFX.photo();
+    var left = 6 + Math.random() * 72;
+    var rot = ((Math.random() * 8) - 4).toFixed(1) + 'deg';
+    var card = h('div', { class: 'float-photo', style: 'left:' + left + '%;--rot:' + rot },
+      h('img', { src: r.img, alt: 'Photo reaction' }),
+      h('div', { class: 'cap' }, (r.avatar ? r.avatar + ' ' : '') + (r.name || 'Guest')));
+    fx.append(card);
+    setTimeout(function () { card.remove(); }, 6100);
   });
 
   function sorted() { return S.players.slice().sort(function (a, b) { return b.score - a.score || a.name.localeCompare(b.name); }); }
@@ -80,10 +112,24 @@
     return o ? (o.emoji ? o.emoji + ' ' : '') + o.label : '';
   }
   function nowRem() { return S.deadline ? Math.max(0, S.deadline - (Date.now() + offset)) : 0; }
-  function brand() { return (S && S.branding) || { title: 'Jesus the Living Bread Church', subtitle: 'Christmas Fellowship' }; }
+  function brand() { return (S && S.branding) || { title: 'Christmas Fellowship', subtitle: 'Jesus the Living Bread Church · Dec 20, 2026' }; }
+
+  function downloadCsv() {
+    var list = ranks(sorted());
+    var rows = [['Rank', 'Name', 'Stars']];
+    list.forEach(function (e) { rows.push([String(e.rank), e.p.name, String(e.p.score)]); });
+    var csv = rows.map(function (r) {
+      return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(',');
+    }).join('\r\n');
+    var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'jtlb-fellowship-results.csv';
+    a.click();
+  }
 
   function sigOf() {
-    if (!authed) return 'noauth|' + authError + '|' + (S ? '1' : '0');
+    if (!authed) return 'noauth|' + authError;
     if (!S) return 'wait';
     var q = S.q, r = S.round, b = brand();
     switch (S.phase) {
@@ -104,7 +150,7 @@
       lastSig = sig;
       var v;
       if (!authed) v = viewAuth();
-      else if (!S) v = h('div', { class: 'intro' }, h('p', { class: 'blurb' }, 'Kumokonekta…'));
+      else if (!S) v = h('div', { class: 'intro' }, h('p', { class: 'blurb' }, 'Connecting…'));
       else {
         switch (S.phase) {
           case 'lobby': v = viewLobby(); break;
@@ -125,33 +171,33 @@
   }
 
   function viewAuth() {
-    var input = h('input', { class: 'input', type: 'password', placeholder: 'Host key', value: key, 'aria-label': 'Host key', style: 'max-width:320px' });
+    var input = h('input', { class: 'input', type: 'password', placeholder: 'Host key', value: key, 'aria-label': 'Host key', style: 'max-width:300px' });
     return h('div', { class: 'stage' },
-      h('div', { class: 'intro' }, parol(), h('h1', null, 'Host screen'),
-        h('p', { class: 'blurb' }, authError ? 'Mali ang host key. Subukan ulit.' : 'Ilagay ang host key.'),
+      h('div', { class: 'intro' }, emblem(), h('h1', null, 'Host Screen'),
+        h('p', { class: 'blurb' }, authError || 'Enter your Host Key to start.'),
         h('form', {
           style: 'display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap',
           onsubmit: function (e) { e.preventDefault(); key = input.value; hello(); }
-        }, input, h('button', { class: 'btn', type: 'submit' }, 'Pumasok'))));
+        }, input, h('button', { class: 'btn', type: 'submit' }, 'Enter'))));
   }
 
   function viewLobby() {
     var b = brand();
     var url = cfg ? cfg.playerUrl : '';
-    var qr = url ? h('div', { class: 'qrcard' }, h('img', { src: '/qr.svg?u=' + encodeURIComponent(url), alt: 'QR code para sumali' })) : h('div', { class: 'qrcard' });
+    var qr = url ? h('div', { class: 'qrcard' }, h('img', { src: '/qr.svg?u=' + encodeURIComponent(url), alt: 'Scan to join' })) : h('div', { class: 'qrcard' });
     var chips = S.players.map(function (p) {
       return h('span', { class: 'pchip' + (p.connected ? '' : ' off') }, p.emoji + ' ' + p.name,
-        h('button', { class: 'x', type: 'button', title: 'Alisin sa lobby', onclick: function () { if (confirm('Alisin si ' + p.name + ' sa lobby?')) socket.emit('host:kick', { pid: p.pid }); } }, '×'));
+        h('button', { class: 'x', type: 'button', title: 'Remove', onclick: function () { if (confirm('Remove ' + p.name + '?')) socket.emit('host:kick', { pid: p.pid }); } }, '×'));
     });
     return h('div', { class: 'stage' },
       h('div', { class: 'lobby' },
         h('div', { class: 'lobby-left' },
-          parol(), h('div', { class: 'logo' }, b.title), h('div', { class: 'tag' }, b.subtitle),
+          emblem(), h('div', { class: 'logo' }, b.title), h('div', { class: 'tag' }, b.subtitle),
           qr,
           h('div', { class: 'url' }, url.replace(/^https?:\/\//, '').replace(/\/$/, '') || '…'),
-          h('ol', { class: 'how' }, h('li', null, 'I-scan ang QR code gamit ang camera'), h('li', null, 'Ilagay ang pangalan at avatar mo'), h('li', null, 'Hintayin ang simula'))),
+          h('ol', { class: 'how' }, h('li', null, '1. Scan QR'), h('li', null, '2. Enter name'), h('li', null, '3. Ready!'))),
         h('div', { class: 'lobby-right' },
-          h('div', { class: 'count' }, S.players.length + ' ', h('small', null, S.players.length === 1 ? 'ang nasa lobby' : 'na ang nasa lobby')),
+          h('div', { class: 'count' }, S.players.length + ' ', h('small', null, S.players.length === 1 ? 'player joined' : 'players joined')),
           h('div', { class: 'pgrid' }, chips))));
   }
 
@@ -170,7 +216,7 @@
       return h('span', { class: 'pchip' + (p.answered ? ' ok' : '') + (p.connected ? '' : ' off') }, (p.answered ? '✓ ' : '… ') + p.emoji + ' ' + p.name);
     });
     return h('div', { class: 'stage' },
-      h('div', { class: 'hdr' }, h('span', { class: 'rchip' }, 'TEST ROUND · Walang puntos'), h('span', { class: 'pts' }, ok + ' / ' + total + ' ✓ nakakonekta')),
+      h('div', { class: 'hdr' }, h('span', { class: 'rchip' }, 'TEST ROUND · Practice lang'), h('span', { class: 'pts' }, ok + ' / ' + total + ' ✓ ready')),
       h('div', { class: 'qtext' }, q.text),
       h('div', { class: 'grid', style: 'flex:none;height:30vh' }, bars),
       h('div', { class: 'pgrid' }, chips));
@@ -179,17 +225,17 @@
   function viewIntro() {
     var r = S.round;
     return h('div', { class: 'stage' }, h('div', { class: 'intro' },
-      parol(), h('div', { class: 'rn' }, 'ROUND ' + r.n), h('h1', null, r.title), h('div', { class: 'tag' }, r.sub),
-      h('p', { class: 'blurb' }, r.blurb), h('div', { class: 'meta' }, '⭐ ' + r.points + ' Stars bawat match · ' + r.total + ' tanong')));
+      emblem(), h('div', { class: 'rn' }, 'ROUND ' + r.n), h('h1', null, r.title), h('div', { class: 'tag' }, r.sub),
+      h('p', { class: 'blurb' }, r.blurb), h('div', { class: 'meta' }, '⭐ ' + r.points + ' Stars per match · ' + r.total + ' questions')));
   }
 
   function header(extra) {
     return h('div', { class: 'hdr' },
-      h('span', { class: 'rchip' }, 'Round ' + S.round.n + ' · ' + S.round.title + ' · Tanong ' + (S.q.i + 1) + ' sa ' + S.q.total),
+      h('span', { class: 'rchip' }, 'Round ' + S.round.n + ' · ' + S.round.title + ' · Q' + (S.q.i + 1) + '/' + S.q.total),
       extra || null,
       h('span', { class: 'pts' }, '⭐ ' + S.q.points));
   }
-  function vipBadge() { return S.q.vipName ? h('span', { class: 'rchip' }, '🌟 Spotlight: ' + S.q.vipName) : null; }
+  function leaderBadge() { return S.q.leaderName ? h('span', { class: 'rchip' }, '🌟 Leader: ' + S.q.leaderName) : null; }
 
   function optionCards(rv) {
     var total = rv ? Math.max(1, rv.totalAnswers) : 1;
@@ -209,7 +255,7 @@
 
   function viewAsk() {
     return h('div', { class: 'stage' },
-      header(vipBadge()),
+      header(leaderBadge()),
       h('div', { class: 'qtext' }, S.q.text),
       optionCards(null),
       h('div', { class: 'foot' },
@@ -220,13 +266,13 @@
 
   function viewReveal() {
     var rv = S.reveal, q = S.q;
-    var winners = rv.winners.map(labelOf).join(' at ');
+    var winners = rv.winners.map(labelOf).join(' & ');
     var line;
-    if (!rv.winners.length) line = h('div', { class: 'summary' }, 'Walang sumagot sa tanong na ito 😅');
-    else if (q.mode === 'vip') line = h('div', { class: 'summary' }, 'Ang sagot ni ', h('b', null, q.vipName), ': ', h('b', null, winners), ' · ', rv.awarded + ' ang tama! +' + q.points + ' ⭐');
-    else line = h('div', { class: 'summary' }, (rv.winners.length > 1 ? 'Tabla: ' : 'Pinakamarami: '), h('b', null, winners), ' · ', rv.awarded + ' ang nakakuha ng +' + q.points + ' ⭐');
+    if (!rv.winners.length) line = h('div', { class: 'summary' }, 'No answers for this one 😅');
+    else if (q.mode === 'leader') line = h('div', { class: 'summary' }, h('b', null, q.leaderName), '’s pick: ', h('b', null, winners), ' · ', rv.awarded + ' got it! +' + q.points + ' ⭐');
+    else line = h('div', { class: 'summary' }, (rv.winners.length > 1 ? 'Tie: ' : 'Top pick: '), h('b', null, winners), ' · ', rv.awarded + ' matched! +' + q.points + ' ⭐');
     var view = h('div', { class: 'stage' },
-      header(vipBadge()),
+      header(leaderBadge()),
       h('div', { class: 'qtext' }, q.text),
       optionCards(rv),
       line,
@@ -256,8 +302,8 @@
         h('span', { class: 'sc' }, e.p.score + ' ⭐'));
     });
     return h('div', { class: 'stage' }, h('div', { class: 'board' },
-      h('h1', null, 'Standings · Pagkatapos ng Round ' + S.round.n), rows,
-      list.length > 10 ? h('div', { class: 'more' }, 'at ' + (list.length - 10) + ' pa na naglalaro 👏') : null));
+      h('h1', null, 'Standings · After Round ' + S.round.n), rows,
+      list.length > 10 ? h('div', { class: 'more' }, '+ ' + (list.length - 10) + ' more playing 👏') : null));
   }
 
   function viewFinal() {
@@ -283,10 +329,10 @@
     var rest = [];
     groups.slice(3).forEach(function (g) { rest = rest.concat(g.items); });
     return h('div', { class: 'stage' }, h('div', { class: 'final' },
-      h('h1', null, 'Maligayang Pasko! 🎄'),
+      h('h1', null, 'Merry Christmas! 🎄'),
       h('div', { class: 'podium' }, pod(1, 'p2', '🥈'), pod(0, 'p1', '🥇'), pod(2, 'p3', '🥉')),
       awardsEl,
-      rest.length ? h('div', { class: 'rest' }, 'Salamat din kina ' + rest.map(function (p) { return p.name; }).join(', ') + '!') : null));
+      rest.length ? h('div', { class: 'rest' }, 'Thanks for playing: ' + rest.map(function (p) { return p.name; }).join(', ') + '!') : null));
   }
 
   function tick() {
@@ -308,18 +354,18 @@
       }
     }
     var at = document.getElementById('answeredTxt');
-    if (at) at.textContent = S.answeredCount + ' / ' + S.connectedCount + ' nakasagot';
+    if (at) at.textContent = S.answeredCount + ' / ' + S.connectedCount + ' answered';
   }
   setInterval(tick, 250);
 
   function nextLabel() {
     switch (S.phase) {
-      case 'lobby': return '▶ Simulan ang Test Round';
-      case 'test': return '▶ Simulan ang Round 1';
-      case 'intro': return '▶ Simulan ang round';
-      case 'ask': return '⏭ Ipakita ang sagot';
-      case 'reveal': return '⏭ Susunod';
-      case 'board': return '▶ Susunod na round';
+      case 'lobby': return '▶ Start Test Round';
+      case 'test': return '▶ Start Round 1';
+      case 'intro': return '▶ Start Round';
+      case 'ask': return '⏭ Show Answer';
+      case 'reveal': return '⏭ Next';
+      case 'board': return '▶ Next Round';
       case 'final': return null;
     }
     return null;
@@ -328,22 +374,30 @@
   var ctlSig = '';
   function renderCtl(force) {
     if (!authed || !S) { ctl.replaceChildren(); ctlSig = ''; return; }
-    var sig = S.phase + '|' + S.paused + '|' + SFX.isMuted() + '|' + S.vip.ready.join() + '|' + (cfg && cfg.isLocal);
+    var offCount = S.players.filter(function (p) { return !p.connected; }).length;
+    var sig = S.phase + '|' + S.paused + '|' + S.photoReactsEnabled + '|' + SFX.isMuted() + '|' + offCount + '|' + S.players.length + '|' + S.leaders.ready.join() + '|' + S.defaultKeyWarn;
     if (!force && sig === ctlSig) return;
     ctlSig = sig;
     var kids = [];
     var label = nextLabel();
     if (label) kids.push(h('button', { class: 'btn', type: 'button', onclick: function () { socket.emit('host:next'); } }, label));
-    if (S.phase === 'ask' || S.phase === 'reveal') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:pause'); } }, S.paused ? '▶ Ituloy' : '⏸ I-pause'));
-    kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (S.phase === 'lobby' || confirm('Ibalik sa lobby at i-zero ang lahat ng score?')) socket.emit('host:reset'); } }, S.phase === 'final' ? '↻ Maglaro ulit' : '↻ Ulitin'));
+    if (S.phase === 'ask') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:addTime'); } }, '+10s'));
+    if (S.phase === 'ask' || S.phase === 'reveal') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:pause'); } }, S.paused ? '▶ Resume' : '⏸ Pause'));
+    if (!['lobby', 'final'].includes(S.phase)) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Skip to the next round?')) socket.emit('host:skipRound'); } }, '⏭ Skip Round'));
+    if (S.phase === 'final') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: downloadCsv }, '⬇️ CSV'));
+    if (S.phase === 'lobby' && offCount > 0) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:kickOffline'); } }, '🧹 Clear Offline (' + offCount + ')'));
+    if (S.phase === 'lobby' && S.players.length > 0) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Remove all players from lobby?')) socket.emit('host:clearLobby'); } }, '🗑️ Clear Lobby'));
+    if (S.phase !== 'lobby') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Reset scores and go back to lobby?')) socket.emit('host:reset'); } }, S.phase === 'final' ? '↻ Play Again' : '↻ Reset'));
+    kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:togglePhotos'); } }, S.photoReactsEnabled ? '📷 Photos On' : '📷 Photos Off'));
     kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { SFX.toggle(); renderCtl(true); } }, SFX.isMuted() ? '🔇 Sound Off' : '🔊 Sound On'));
     kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: toggleFs }, '⛶ Fullscreen'));
-    kids.push(h('a', { class: 'btn ghost', href: '/admin?key=' + encodeURIComponent(key), target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '⚙️ Edit Game'));
+    kids.push(h('a', { class: 'btn ghost', href: '/admin?key=' + encodeURIComponent(key), target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '⚙️ Edit'));
     if (S.phase === 'lobby') {
-      if (S.vip.ready.length) kids.push(h('span', { class: 'info' }, 'VIP handa: ' + S.vip.ready.join(', ')));
-      else kids.push(h('span', { class: 'warn' }, 'Walang VIP · '), h('a', { href: '/vip?key=' + encodeURIComponent(key), target: '_blank', rel: 'noopener' }, 'I-set ang VIP'));
+      var lKey = S.leaderKey || key;
+      if (S.leaders.ready.length) kids.push(h('span', { class: 'info' }, 'Leaders ready: ' + S.leaders.ready.join(', ')));
+      else kids.push(h('span', { class: 'warn' }, 'No Leaders set · '), h('a', { href: '/leaders?key=' + encodeURIComponent(lKey), target: '_blank', rel: 'noopener' }, 'Setup Leaders'));
+      if (S.defaultKeyWarn) kids.push(h('span', { class: 'warn' }, '⚠️ Default key active'));
     }
-    kids.push(h('span', { class: 'info' }, 'Space = next · P = pause · M = sound'));
     ctl.replaceChildren.apply(ctl, kids);
   }
 
@@ -378,7 +432,7 @@
     var ctx = cv.getContext('2d');
     function size() { cv.width = innerWidth; cv.height = innerHeight; }
     size(); addEventListener('resize', size);
-    var colors = ['#ffc83d', '#d62839', '#1f8a4c', '#1c7ed6', '#fff3d1'];
+    var colors = ['#f8be00', '#c82333', '#1e8449', '#52e59a', '#fff7e6'];
     var bits = [];
     for (var i = 0; i < 140; i++) bits.push({ x: Math.random() * cv.width, y: -Math.random() * cv.height, w: 8 + Math.random() * 8, v: 2 + Math.random() * 3, r: Math.random() * 6, s: (Math.random() - 0.5) * 0.2, c: colors[i % colors.length] });
     (function frame() {

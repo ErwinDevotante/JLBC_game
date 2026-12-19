@@ -1,4 +1,4 @@
-/* Lightweight WebSocket client drop-in for Socket.IO used by Pasko Game on Cloudflare Workers. */
+/* Lightweight native WebSocket client with pong watchdog for JTLB Christmas Fellowship on Cloudflare Workers. */
 (function () {
   'use strict';
 
@@ -11,6 +11,7 @@
     var ackSeq = 0;
     var ws = null;
     var pingTimer = null;
+    var pongTimer = null;
     var reconnectTimer = null;
     var closed = false;
 
@@ -22,6 +23,10 @@
       }
     }
 
+    function stopTimers() {
+      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+      if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
+    }
 
     function scheduleReconnect() {
       if (closed || reconnectTimer) return;
@@ -30,13 +35,6 @@
         connect();
       }, delay);
       delay = Math.min(maxDelay, Math.round(delay * 1.6));
-    }
-
-    function stopPing() {
-      if (pingTimer) {
-        clearInterval(pingTimer);
-        pingTimer = null;
-      }
     }
 
     function connect() {
@@ -56,16 +54,24 @@
       ws.addEventListener('open', function () {
         opened = true;
         delay = 500;
-        stopPing();
+        stopTimers();
         pingTimer = setInterval(function () {
           if (ws && ws.readyState === WebSocket.OPEN) {
-            try { ws.send('ping'); } catch (e) {}
+            try {
+              ws.send('ping');
+              if (pongTimer) clearTimeout(pongTimer);
+              pongTimer = setTimeout(function () {
+                // Half-open mobile socket watchdog: force reconnect if no pong in 10s
+                try { if (ws) ws.close(); } catch (e) {}
+              }, 10000);
+            } catch (e) {}
           }
         }, 25000);
         fire('connect');
       });
 
       ws.addEventListener('message', function (ev) {
+        if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
         if (ev.data === 'pong') return;
         var msg;
         try { msg = JSON.parse(ev.data); } catch (e) { return; }
@@ -85,11 +91,11 @@
       });
 
       ws.addEventListener('close', function () {
-        stopPing();
+        stopTimers();
         var pending = pendingAcks;
         pendingAcks = {};
         Object.keys(pending).forEach(function (id) {
-          try { pending[id]({ ok: false, error: 'Nawala ang koneksyon. Subukan ulit.' }); } catch (e) {}
+          try { pending[id]({ ok: false, error: 'Connection lost. Retrying…', offline: true }); } catch (e) {}
         });
         if (opened) fire('disconnect');
         else fire('connect_error');
@@ -100,18 +106,16 @@
     connect();
 
     return {
+      isConnected: function () { return !!(ws && ws.readyState === WebSocket.OPEN); },
       on: function (ev, fn) {
         if (!listeners[ev]) listeners[ev] = [];
         listeners[ev].push(fn);
         return this;
       },
       emit: function (ev, data, ack) {
-        if (typeof data === 'function') {
-          ack = data;
-          data = undefined;
-        }
+        if (typeof data === 'function') { ack = data; data = undefined; }
         if (!ws || ws.readyState !== WebSocket.OPEN) {
-          if (typeof ack === 'function') ack({ ok: false, error: 'Walang koneksyon sa server.' });
+          if (typeof ack === 'function') ack({ ok: false, error: 'Offline right now.', offline: true });
           return this;
         }
         var payload = { ev: ev };
@@ -125,13 +129,13 @@
           ws.send(JSON.stringify(payload));
         } catch (e) {
           if (payload.ackId) delete pendingAcks[payload.ackId];
-          if (typeof ack === 'function') ack({ ok: false, error: 'Hindi naipadala. Subukan ulit.' });
+          if (typeof ack === 'function') ack({ ok: false, error: 'Could not send.', offline: true });
         }
         return this;
       },
       close: function () {
         closed = true;
-        stopPing();
+        stopTimers();
         if (reconnectTimer) clearTimeout(reconnectTimer);
         if (ws) ws.close();
       }

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Default questions & settings. Pwede mo ring i-edit nang live sa /admin!
+// Default questions & settings. Edit anytime live at /admin — no GitHub needed!
 // ---------------------------------------------------------------------------
 const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
 const nonNeg = (v, d) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
@@ -7,23 +7,22 @@ const nonNeg = (v, d) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(
 export function getContent(env = {}) {
   return {
     branding: {
-      title: 'Jesus the Living Bread Church',
-      subtitle: 'Christmas Fellowship'
+      title: 'Christmas Fellowship',
+      subtitle: 'Jesus the Living Bread Church · Dec 20, 2026'
     },
 
     settings: {
-      questionSeconds: num(env.QUESTION_SECONDS, 20), // oras bawat tanong
-      revealSeconds: num(env.REVEAL_SECONDS, 8),      // tagal ng pagpapakita ng sagot
-      allAnsweredGraceMs: 4000, // kapag lahat nakasagot na, ilang ms na lang ang natitirang oras
-      maxPlayers: 60,
+      questionSeconds: num(env.QUESTION_SECONDS, 20),
+      revealSeconds: num(env.REVEAL_SECONDS, 8),
+      allAnsweredGraceMs: 4000,
+      maxPlayers: 80,
       maxNameLength: 16,
-      vipSlots: 3,
-      streakBonus: 0 // dagdag na ⭐ kapag 2+ sunod-sunod na tama (0 = off, patas sa lahat)
+      leaderSlots: 4,
+      streakBonus: 0 // +stars for 2+ streak (0 = off)
     },
 
-    vipDefaultNames: ['Pastor', 'Elder', 'Youth Leader'],
+    leaderDefaultNames: ['Pastor', 'Church Chairwoman', 'Worship Head', 'Youth Leader'],
 
-    // Test round: walang puntos, para lang makita kung nakakonekta ang lahat.
     test: {
       text: 'Test muna! Ano ang pinaka-gusto mo sa Pasko?',
       options: [
@@ -38,7 +37,7 @@ export function getContent(env = {}) {
       1: {
         title: 'In One Accord',
         sub: 'Majority Rules',
-        blurb: 'Hulaan kung ano ang pipiliin ng pinakamaraming tao sa room. Kapag kasama ka sa majority, may stars ka!',
+        blurb: 'Pick what most people in the room will choose. Match the majority = +100 ⭐!',
         points: 100,
         questions: [
           {
@@ -104,16 +103,16 @@ export function getContent(env = {}) {
         ]
       },
 
-      // {VIP} ay papalitan ng pangalan ng VIP. Sinasagutan ito ng mga VIP bago ang party sa /vip
+      // {LEADER} (o {VIP}) ay papalitan ng pangalan ng Leader mula sa /leaders
       2: {
-        title: 'Hulaan si VIP',
-        sub: 'VIP Spotlight',
-        blurb: 'Ano kaya ang sagot ng ating VIP? Hulaan mo! Tama ang hula, may stars ka.',
+        title: 'Guess the Leader',
+        sub: 'Leaders Spotlight',
+        blurb: 'How did our church leaders answer? Guess right = +150 ⭐!',
         points: 150,
         questions: [
           {
             id: 'r2q1',
-            text: 'Ano ang guilty-pleasure food ni {VIP} sa Christmas potluck?',
+            text: 'Ano ang guilty-pleasure food ni {LEADER} sa Christmas potluck?',
             options: [
               { id: 'a', label: 'Lechon / Crispy Pata' },
               { id: 'b', label: 'Leche Flan' },
@@ -123,7 +122,7 @@ export function getContent(env = {}) {
           },
           {
             id: 'r2q2',
-            text: 'Kung magre-regalo ka kay {VIP}, ano ang pinakamatutuwa siyang matanggap?',
+            text: 'Kung magre-regalo ka kay {LEADER}, ano ang pinakamatutuwa siyang matanggap?',
             options: [
               { id: 'a', label: 'Kape / Coffee shop GC' },
               { id: 'b', label: 'Bagong Bible o notebook' },
@@ -133,7 +132,7 @@ export function getContent(env = {}) {
           },
           {
             id: 'r2q3',
-            text: 'Alin sa mga ito ang pinaka-paboritong Christmas song ni {VIP}?',
+            text: 'Alin sa mga ito ang pinaka-paboritong Christmas song ni {LEADER}?',
             options: [
               { id: 'a', label: 'O Holy Night' },
               { id: 'b', label: 'Joy to the World' },
@@ -143,7 +142,7 @@ export function getContent(env = {}) {
           },
           {
             id: 'r2q4',
-            text: 'Anong oras pinaka-malamang gising na si {VIP} sa umaga ng December 25?',
+            text: 'Anong oras pinaka-malamang gising na si {LEADER} sa umaga ng December 25?',
             options: [
               { id: 'a', label: 'Bago mag-6:00 AM' },
               { id: 'b', label: '6:00 – 8:00 AM' },
@@ -153,7 +152,7 @@ export function getContent(env = {}) {
           },
           {
             id: 'r2q5',
-            text: 'Kung makaka-time travel si {VIP} sa first Christmas sa Bethlehem, sino ang una niyang kakausapin?',
+            text: 'Kung makaka-time travel si {LEADER} sa first Christmas sa Bethlehem, sino ang una niyang kakausapin?',
             options: [
               { id: 'a', label: 'Sina Mary at Joseph' },
               { id: 'b', label: 'Ang mga Pastol (Shepherds)' },
@@ -164,11 +163,10 @@ export function getContent(env = {}) {
         ]
       },
 
-      // Ang mga pagpipilian ay 4 na random na pangalan mula sa lobby.
       3: {
         title: 'Sino sa Room?',
         sub: 'Live Finale',
-        blurb: 'Totoong mga pangalan ng kasama natin ang lalabas! Ang may pinakamaraming boto, DOUBLE STARS sa mga bumoto sa kanya.',
+        blurb: '4 random names from the room! Vote for the top pick = DOUBLE STARS (+200 ⭐)!',
         points: 200,
         questions: [
           { id: 'r3q1', text: 'Sino sa kanila ang pinaka-malamang magpatugtog na ng Christmas songs sa September 1?' },
@@ -184,18 +182,20 @@ export function getContent(env = {}) {
 }
 
 const cleanStr = (s, max = 200, fallback = '') => {
-  const out = String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
+  const out = String(s == null ? '' : s)
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+    .trim()
+    .slice(0, max);
   return out || fallback;
 };
 
 const OPT_IDS = ['a', 'b', 'c', 'd'];
 
-function cleanOptions(opts, fallbackOpts) {
+function cleanOptions(opts) {
   const arr = Array.isArray(opts) ? opts : [];
   return OPT_IDS.map((id, i) => {
     const src = arr[i] || {};
-    const fb = (fallbackOpts && fallbackOpts[i]) || { id, label: `Option ${id.toUpperCase()}` };
-    return { id, label: cleanStr(src.label, 100, fb.label) };
+    return { id, label: cleanStr(src.label, 100, `Option ${id.toUpperCase()}`) };
   });
 }
 
@@ -206,6 +206,13 @@ export function sanitizeContent(raw, fallback) {
   const b = raw.branding || {};
   const s = raw.settings || {};
   const t = raw.test || {};
+
+  const slots = fb.settings.leaderSlots;
+  const rawLeaderNames = Array.isArray(raw.leaderDefaultNames)
+    ? raw.leaderDefaultNames
+    : Array.isArray(raw.vipDefaultNames)
+      ? raw.vipDefaultNames
+      : fb.leaderDefaultNames;
 
   const out = {
     branding: {
@@ -218,15 +225,15 @@ export function sanitizeContent(raw, fallback) {
       allAnsweredGraceMs: Math.min(15000, Math.max(1000, Math.round(num(s.allAnsweredGraceMs, fb.settings.allAnsweredGraceMs)))),
       maxPlayers: Math.min(200, Math.max(4, Math.round(num(s.maxPlayers, fb.settings.maxPlayers)))),
       maxNameLength: Math.min(24, Math.max(8, Math.round(num(s.maxNameLength, fb.settings.maxNameLength)))),
-      vipSlots: fb.settings.vipSlots,
+      leaderSlots: slots,
       streakBonus: Math.min(200, Math.max(0, Math.round(nonNeg(s.streakBonus, fb.settings.streakBonus))))
     },
-    vipDefaultNames: Array.isArray(raw.vipDefaultNames) && raw.vipDefaultNames.length
-      ? raw.vipDefaultNames.slice(0, fb.settings.vipSlots).map((n, i) => cleanStr(n, 24, fb.vipDefaultNames[i] || `VIP ${i + 1}`))
-      : fb.vipDefaultNames.slice(),
+    leaderDefaultNames: Array.from({ length: slots }, (_, i) =>
+      cleanStr(rawLeaderNames[i], 24, fb.leaderDefaultNames[i] || `Leader ${i + 1}`)
+    ),
     test: {
       text: cleanStr(t.text, 200, fb.test.text),
-      options: cleanOptions(t.options, fb.test.options)
+      options: cleanOptions(t.options)
     },
     rounds: {}
   };
@@ -235,14 +242,17 @@ export function sanitizeContent(raw, fallback) {
     const fr = fb.rounds[rn];
     const rr = (raw.rounds && raw.rounds[rn]) || {};
     const rawQs = Array.isArray(rr.questions) ? rr.questions : fr.questions;
+    const seenIds = new Set();
     const questions = rawQs
       .slice(0, 20)
       .map((q, idx) => {
-        const id = cleanStr(q && q.id, 24, `r${rn}q${idx + 1}`);
         const text = cleanStr(q && q.text, 220, '');
         if (!text) return null;
+        let id = cleanStr(q && q.id, 24, `r${rn}q${idx + 1}`);
+        while (seenIds.has(id)) id = `r${rn}q${idx + 1}_${seenIds.size}`;
+        seenIds.add(id);
         if (rn === 3) return { id, text };
-        return { id, text, options: cleanOptions(q && q.options, (fr.questions[idx] || fr.questions[0]).options) };
+        return { id, text, options: cleanOptions(q && q.options) };
       })
       .filter(Boolean);
 

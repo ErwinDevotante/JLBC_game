@@ -10,23 +10,9 @@ export class PaskoRoom extends DurableObject {
     }
   }
 
-  fetch(request) {
-    return this.core.fetch(request);
-  }
-
-  webSocketMessage(ws, message) {
-    return this.core.webSocketMessage(ws, message);
-  }
-
-  webSocketClose(ws) {
-    return this.core.webSocketClose(ws);
-  }
-
-  webSocketError(ws) {
-    return this.core.webSocketClose(ws);
-  }
-
-  alarm() {
-    return this.core.alarm();
-  }
+  fetch(request) { return this.core.fetch(request); }
+  webSocketMessage(ws, message) { return this.core.webSocketMessage(ws, message); }
+  webSocketClose(ws) { return this.core.webSocketClose(ws); }
+  webSocketError(ws) { return this.core.webSocketClose(ws); }
+  alarm() { return this.core.alarm(); }
 }

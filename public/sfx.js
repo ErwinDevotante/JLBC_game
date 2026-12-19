@@ -45,6 +45,10 @@
       tone(587.33, 0.11, 'triangle', 0.08, 0);
       tone(880, 0.16, 'triangle', 0.08, 0.07);
     },
+    photo: function () {
+      tone(784, 0.09, 'sine', 0.09, 0);
+      tone(1174.66, 0.14, 'triangle', 0.09, 0.06);
+    },
     tick: function (urgent) {
       tone(urgent ? 980 : 720, 0.07, 'sine', urgent ? 0.12 : 0.07, 0);
     },

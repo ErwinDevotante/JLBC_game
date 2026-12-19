@@ -32,10 +32,20 @@ export default {
       }
     }
 
-    if (url.pathname === '/ws' || url.pathname === '/api/vip' || url.pathname.startsWith('/api/admin/')) {
+    if (
+      url.pathname === '/ws' ||
+      url.pathname === '/api/leaders' ||
+      url.pathname === '/api/vip' ||
+      url.pathname.startsWith('/api/admin/')
+    ) {
       const id = env.PASKO_ROOM.idFromName('main');
       const stub = env.PASKO_ROOM.get(id);
       return stub.fetch(request);
+    }
+
+    // Legacy /vip page -> redirect cleanly to /leaders preserving query params
+    if (url.pathname === '/vip' || url.pathname === '/vip.html') {
+      return Response.redirect(`${url.origin}/leaders${url.search}`, 302);
     }
 
     return env.ASSETS.fetch(request);
