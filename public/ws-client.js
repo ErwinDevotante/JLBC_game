@@ -55,6 +55,28 @@
       if (!immediate) delay = Math.min(maxDelay, Math.round(delay * 1.55));
     }
 
+    // Give up on a socket that is dead or half-open. We do NOT wait for its `close` event
+    // (on a dead network it may take minutes, or never arrive): detach it now and reconnect.
+    function abandon(sock) {
+      if (sock !== ws) return;
+      ws = null;
+      stopTimers();
+      try { sock.close(); } catch (e) {}
+      flushPending('Connection lost. Retrying…');
+      fire('disconnect');
+      scheduleReconnect(true);
+    }
+
+    // Send a ping and drop the socket if nothing at all comes back within `ms`.
+    function probe(sock, ms) {
+      if (sock !== ws || sock.readyState !== WebSocket.OPEN) return;
+      try {
+        sock.send('ping');
+        if (pongTimer) clearTimeout(pongTimer);
+        pongTimer = setTimeout(function () { pongTimer = null; abandon(sock); }, ms);
+      } catch (e) { abandon(sock); }
+    }
+
     function connect() {
       if (closed) return;
       // Cleanly detach any previous socket so its late close event can never poison the new connection
@@ -79,23 +101,25 @@
       ws = sock;
       var opened = false;
 
+      // A connection attempt that hangs (weak signal / captive portal) must not stall us forever.
+      var connectTimer = setTimeout(function () {
+        if (sock !== ws || opened) return;
+        ws = null;
+        try { sock.close(); } catch (e) {}
+        fire('connect_error');
+        scheduleReconnect(false);
+      }, 6000);
+
       sock.addEventListener('open', function () {
         if (sock !== ws) return;
+        clearTimeout(connectTimer);
         opened = true;
         delay = 400;
         stopTimers();
         pingTimer = setInterval(function () {
-          if (sock !== ws || sock.readyState !== WebSocket.OPEN) return;
-          try {
-            sock.send('ping');
-            if (pongTimer) clearTimeout(pongTimer);
-            pongTimer = setTimeout(function () {
-              if (sock !== ws) return;
-              // Half-open mobile/Wi-Fi socket watchdog: force reconnect if no response in 10s
-              try { sock.close(); } catch (e) {}
-            }, 10000);
-          } catch (e) {}
-        }, 25000);
+          // Half-open mobile/Wi-Fi socket watchdog: reconnect if no response in 8s
+          probe(sock, 8000);
+        }, 20000);
         fire('connect');
       });
 
@@ -123,6 +147,7 @@
       });
 
       sock.addEventListener('close', function () {
+        clearTimeout(connectTimer);
         if (sock !== ws) return;
         ws = null;
         stopTimers();
@@ -135,9 +160,12 @@
 
     // Instantly recover when phone wakes from sleep or Wi-Fi comes back online
     window.addEventListener('online', function () {
-      if (!closed && (!ws || ws.readyState !== WebSocket.OPEN)) {
+      if (closed) return;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
         delay = 400;
         scheduleReconnect(true);
+      } else {
+        probe(ws, 4000); // Wi-Fi/cell handover often leaves the old socket half-open
       }
     });
     document.addEventListener('visibilitychange', function () {
@@ -146,8 +174,8 @@
           delay = 400;
           scheduleReconnect(true);
         } else if (ws.readyState === WebSocket.OPEN) {
-          // Probe socket health right away when returning to tab
-          try { ws.send('ping'); } catch (e) {}
+          // Probe socket health right away when returning to tab (phone woke from sleep)
+          probe(ws, 4000);
         }
       }
     });

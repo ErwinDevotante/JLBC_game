@@ -4,23 +4,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5c1018">
-<title>Christmas Fellowship · JLBC Christian Fellowship (Jesus The Living Bread Church)</title>
-<link rel="icon" type="image/png" href="/favicon.png?v=3.5.3">
-<link rel="stylesheet" href="/style.css?v=3.5.3">
+<title>JLBC Christmas Fellowship</title>
+<link rel="icon" type="image/png" href="/favicon.png?v=3.7.0">
+<link rel="stylesheet" href="/style.css?v=3.7.0">
 </head>
 <body class="player">
 <div id="banner" class="banner" hidden style="display:none">⚠️ Offline — reconnecting…</div>
+<div id="announce" class="p-announce" role="alert" hidden style="display:none"></div>
 <main id="app" class="wrap"></main>
 <input id="photoIn" type="file" accept="image/*" capture="user" hidden>
-<script src="/ws-client.js?v=3.5.3"></script>
-<script src="/faces.js?v=3.5.3"></script>
-<script src="/common.js?v=3.5.3"></script>
+<script src="/ws-client.js?v=3.7.0"></script>
+<script src="/faces.js?v=3.7.0"></script>
+<script src="/common.js?v=3.7.0"></script>
 <script>
 (function () {
   'use strict';
   var avatar = PaskoUI.avatar, nameTag = PaskoUI.nameTag, h = PaskoUI.h, emblem = PaskoUI.emblem, EMOJIS = PaskoUI.EMOJIS, REACTIONS = PaskoUI.REACTIONS, compressPhoto = PaskoUI.compressPhoto;
   var app = document.getElementById('app');
   var banner = document.getElementById('banner');
+  var announceEl = document.getElementById('announce');
+  var shownAnnounce = 0;
   var photoIn = document.getElementById('photoIn');
   var KEY = 'jtlb.player';
 
@@ -40,6 +43,8 @@
   var draftFace = (stored && stored.face) || '';
   var faceTouched = !!draftFace;
   var draftEmoji = (stored && stored.emoji) || EMOJIS[Math.floor(Math.random() * EMOJIS.length)];
+  var draftPhoto = (stored && stored.photo) || '';   // camera face (JPEG data URL) for visitors without a member face
+  var emergencyEmoji = false;                        // emoji is only an emergency fallback when the camera cannot work
 
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; } }
   function save(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {} }
@@ -92,8 +97,20 @@
     if (st.phase !== 'leader_pick') leaderSubmitting = false;
     if (pendingAnswer && pendingAnswer.qKey !== curQKey()) pendingAnswer = null;
     flushPendingAnswer();
+    renderAnnounce();
     render();
   });
+
+  function renderAnnounce() {
+    var a = S && S.announce;
+    if (!a || a.until <= Date.now() + offset) { announceEl.hidden = true; announceEl.style.display = 'none'; shownAnnounce = 0; return; }
+    if (shownAnnounce === a.id) return;
+    shownAnnounce = a.id;
+    announceEl.textContent = a.text;
+    announceEl.hidden = false; announceEl.style.display = 'block';
+    PaskoUI.vibrate(40);
+    setTimeout(renderAnnounce, Math.max(500, a.until - (Date.now() + offset) + 100));
+  }
 
   function flushPendingAnswer() {
     if (flushingAnswer || !pendingAnswer || !me || !joinedSocket || !socket.isConnected()) return;
@@ -123,10 +140,12 @@
         replaced = false;
         joinedSocket = true;
         me = res.you;
-        stored = { name: res.you.name, token: res.token, emoji: res.you.emoji, face: res.you.face || '' };
+        var keepPhoto = (stored && stored.photo) || '';
+        stored = { name: res.you.name, token: res.token, emoji: res.you.emoji, face: res.you.face || '', photo: keepPhoto };
         save(stored);
         joinError = '';
         if (res.reclaimed) toast('Welcome back, ' + res.you.name + '!');
+        if (keepPhoto && !res.you.photo && !res.you.face) socket.emit('setPhoto', { photo: keepPhoto }, function () {});
         flushPendingAnswer();
         render(true);
         keepAwake();
@@ -165,7 +184,7 @@
     return o ? ((o.emoji && !o.face) ? o.emoji + ' ' : '') + o.label : '';
   }
   function brand() {
-    return (S && S.branding) || { title: 'Christmas Fellowship', subtitle: 'JLBC Christian Fellowship (Jesus The Living Bread Church)' };
+    return (S && S.branding) || { title: 'JLBC Christmas Fellowship', subtitle: '(Jesus The Living Bread Church)' };
   }
 
   // ---- Reactions (Emoji + Quick Photo)
@@ -186,51 +205,68 @@
     socket.emit('react', { emoji: emoji });
   }
 
+  function sendLivePhoto(dataUrl) {
+    toast('Ipinapadala sa big screen…');
+    socket.emit('reactPhoto', { img: dataUrl }, function (res) {
+      if (res && res.ok) toast('📷 Lumabas ka na sa big screen!');
+      else toast((res && res.error) || 'Hindi naipadala ang photo.');
+    });
+  }
+  function openLiveCamera() {
+    PaskoUI.openReactionCamera(function (err, url) { if (!err && url) sendLivePhoto(url); });
+  }
+  // fallback for browsers where the overlay cannot be used at all
   photoIn.addEventListener('change', function () {
     var f = photoIn.files && photoIn.files[0];
     photoIn.value = '';
     if (!f) return;
-    toast('Sending photo to screen…');
-    compressPhoto(f, function (err, dataUrl) {
-      if (err) { toast(err); return; }
-      socket.emit('reactPhoto', { img: dataUrl }, function (res) {
-        if (res && res.ok) toast('📷 Photo sent to big screen!');
-        else toast((res && res.error) || 'Could not send photo.');
-      });
-    });
+    compressPhoto(f, function (err, dataUrl) { if (err) { toast(err); return; } sendLivePhoto(dataUrl); });
   });
 
-  function reactionBar() {
+  // promo = lobby / practice: spell out that reactions exist, and point an arrow at the live camera button.
+  function reactionBar(promo) {
     var btns = REACTIONS.map(function (em) {
-      return h('button', { class: 'react-btn', type: 'button', onclick: function (e) { sendReact(em, e.currentTarget); } }, em);
+      return h('button', { class: 'react-btn', type: 'button', 'aria-label': 'React ' + em, onclick: function (e) { sendReact(em, e.currentTarget); } }, em);
     });
-    if (!S || S.photoReactsEnabled !== false) {
-      btns.push(h('button', {
-        class: 'react-photo-btn', type: 'button',
-        onclick: function () { photoIn.click(); }
-      }, '📷 Snap'));
+    var photoOn = !S || S.photoReactsEnabled !== false;
+    var arrow = null;
+    if (photoOn) {
+      if (promo) {
+        var svg = h('span', { class: 'snap-arrow-svg' });
+        svg.innerHTML = '<svg viewBox="0 0 60 70" width="46" height="54"><path d="M12 6 C 8 30, 22 38, 34 52" fill="none" stroke="#ffd54a" stroke-width="6" stroke-linecap="round"/><path d="M20 50 L36 58 L40 40" fill="none" stroke="#ffd54a" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        arrow = h('div', { class: 'snap-arrow', 'aria-hidden': 'true' }, h('span', { class: 'snap-arrow-txt' }, 'LIVE CAMERA!'), svg);
+      }
+      btns.push(h('span', { class: 'snapwrap' }, arrow, h('button', {
+        class: 'react-photo-btn' + (promo ? ' glow' : ''), type: 'button',
+        onclick: function () {
+          if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) openLiveCamera(); else photoIn.click();
+        }
+      }, '📷 Snap')));
     }
-    return h('div', { class: 'reactwrap' },
-      h('div', { class: 'rtitle' }, 'React on the big screen ✨'),
+    return h('div', { class: 'reactwrap' + (promo ? ' promo' : '') },
+      h('div', { class: 'rtitle' }, promo ? '🎉 Mag-react sa BIG SCREEN!' : 'React on the big screen ✨'),
+      promo ? h('div', { class: 'rsub' }, 'I-tap ang emoji, o i-Snap ang live selfie mo — lalabas agad ito sa projector!') : null,
       h('div', { class: 'reactbar' }, btns));
   }
 
   function sigOf() {
     if (replaced) return 'replaced';
-    if (!me) return 'join|' + joinError + '|' + draftEmoji + '|' + draftFace + '|' + brand().title;
+    if (!me) return 'join|' + joinError + '|' + draftEmoji + '|' + draftFace + '|' + (draftPhoto ? 1 : 0) + '|' + brand().title;
     if (!S) return 'wait';
     var y = youNow();
     var q = S.q;
     var pend = pendingAnswer ? pendingAnswer.optionId : '';
     switch (S.phase) {
-      case 'lobby': return 'lobby|' + S.photoReactsEnabled + '|' + S.players.map(function (p) { return p.name + p.emoji + (p.face || '') + (p.connected ? '' : '~'); }).join(',');
+      case 'lobby': return 'lobby|' + S.photoReactsEnabled + '|' + S.players.map(function (p) { return p.name + p.emoji + (p.face || '') + (p.photo || 0) + (p.connected ? '' : '~'); }).join(',');
       case 'test': return 'test|' + q.text + '|' + q.options.map(function (o) { return o.label; }).join('|') + '|' + (y.answer || '') + '|' + pend;
       case 'intro': return 'intro|' + S.round.n + '|' + S.round.title + '|' + S.round.blurb + '|' + S.round.points;
       case 'leader_pick': return 'leader_pick|' + S.round.n + '|' + q.i + '|' + q.text + '|' + q.options.map(function (o) { return o.label; }).join('|') + '|' + (S.isSpotlightLeader ? '1' : '0') + '|' + (leaderSubmitting ? '1' : '0') + '|' + (q.leaderConnected ? '1' : '0') + '|' + pend + '|' + S.photoReactsEnabled;
       case 'ask': return 'ask|' + S.round.n + '|' + q.i + '|' + q.text + '|' + q.options.map(function (o) { return o.label; }).join('|') + '|' + (S.isSpotlightLeader ? '1' : '0') + '|' + (y.answer || '') + '|' + pend;
       case 'reveal': return 'reveal|' + S.round.n + '|' + q.i + '|' + q.text + '|' + (S.isSpotlightLeader ? '1' : '0') + '|' + (y.answer || '') + '|' + y.score + '|' + S.photoReactsEnabled;
       case 'board': return 'board|' + S.round.n + '|' + y.score + '|' + rankOf(me.pid) + '|' + S.photoReactsEnabled;
-      case 'final': return 'final|' + y.score + '|' + rankOf(me.pid) + '|' + S.photoReactsEnabled;
+      case 'awards': return 'awards|' + (S.awards || []).length + '|' + S.photoReactsEnabled;
+      case 'final': return 'final|' + y.score + '|' + rankOf(me.pid) + '|' + S.photoReactsEnabled + '|' + myAwards().length;
+      case 'party': return 'party|' + myAwards().length + '|' + S.photoReactsEnabled;
     }
     return S.phase;
   }
@@ -255,7 +291,9 @@
         case 'ask': view = viewAsk(); break;
         case 'reveal': view = viewReveal(); break;
         case 'board': view = viewBoard(); break;
+        case 'awards': view = viewAwards(); break;
         case 'final': view = viewFinal(); break;
+        case 'party': view = viewParty(); break;
         default: view = h('div');
       }
     }
@@ -290,9 +328,10 @@
     var b = brand();
     var maxLen = (S && S.maxNameLength) || 16;
     var preferEmoji = false;
+    var cameraFailed = false;
     var input = h('input', {
       class: 'input', type: 'text', maxlength: maxLen, autocomplete: 'off', autocapitalize: 'words', autocorrect: 'off',
-      spellcheck: 'false', placeholder: 'Your first name or nickname', 'aria-label': 'Your name', value: draftName,
+      spellcheck: 'false', placeholder: 'Pangalan o nickname mo', 'aria-label': 'Your name', value: draftName,
       oninput: function (e) {
         draftName = e.target.value;
         preferEmoji = false;
@@ -303,8 +342,9 @@
     });
     var takenFaces = {};
     var matchBox = h('div', { class: 'col' });
+    var camBox = h('div', { class: 'col', style: 'display:none' });
     var emojiWrap = h('div', { class: 'col', style: 'display:none' });
-    var emojiLabel = h('p', { class: 'sub', style: 'margin:0' }, 'Welcome! Pumili ng paborito mong icon:');
+    var emojiLabel = h('p', { class: 'sub', style: 'margin:0' }, 'Emergency lang ito: pumili ng emoji.');
     var emojiBox = h('div', { class: 'avatar-pick', 'aria-label': 'Pick an emoji' });
     emojiWrap.append(emojiLabel, emojiBox);
 
@@ -312,15 +352,41 @@
       emojiBox.textContent = '';
       EMOJIS.forEach(function (em) {
         emojiBox.append(h('button', {
-          class: 'av-btn' + (!draftFace && draftEmoji === em ? ' on' : ''), type: 'button',
-          onclick: function () { draftEmoji = em; draftFace = ''; faceTouched = true; preferEmoji = true; refreshFaces(); }
+          class: 'av-btn' + (!draftFace && !draftPhoto && draftEmoji === em ? ' on' : ''), type: 'button',
+          onclick: function () { draftEmoji = em; draftFace = ''; draftPhoto = ''; faceTouched = true; preferEmoji = true; refreshFaces(); }
         }, em));
       });
+    }
+
+    function takePhoto() {
+      PaskoUI.openCamera({
+        oval: true, w: 200, h: 250, maxLen: 52000, title: '📸 Kunan tayo!',
+        onDone: function (err, url) {
+          if (err || !url) { refreshFaces(); return; }
+          draftPhoto = url; draftFace = ''; emergencyEmoji = false; joinError = '';
+          if (err) cameraFailed = true;
+          refreshFaces();
+        }
+      });
+    }
+
+    function renderCamBox() {
+      camBox.textContent = '';
+      var has = !!draftPhoto;
+      var preview = has
+        ? h('img', { class: 'cam-preview', src: draftPhoto, alt: 'Ang picture mo' })
+        : h('div', { class: 'cam-preview' }, '🙂');
+      camBox.append(h('div', { class: 'cam-card' + (has ? ' done' : '') },
+        preview,
+        h('p', { class: 'lead', style: 'margin:0' }, has ? '✓ Ang ganda! Ito ang mukha mo sa screen.' : 'Welcome! 🎉 Kunan muna kita ng picture para lumabas ang mukha mo sa big screen!'),
+        h('button', { class: has ? 'btn ghost' : 'btn cam-btn', type: 'button', onclick: takePhoto }, has ? '🔄 Ulitin' : '📸 Kunan ng picture'),
+        !has && !emergencyEmoji ? h('button', { class: 'cam-skip', type: 'button', onclick: function () { emergencyEmoji = true; refreshFaces(); } }, 'Hindi gumagana ang camera? Gamitin ang emoji') : null));
     }
 
     function pickFace(f) {
       if (takenFaces[f.id]) return;
       draftFace = f.id;
+      draftPhoto = '';
       faceTouched = true;
       preferEmoji = false;
       if (!draftName.trim() || draftName.trim().length < f.name.length) {
@@ -341,7 +407,7 @@
       var avail = m.candidates.filter(function (f) { return !takenFaces[f.id]; });
 
       matchBox.textContent = '';
-      var showEmoji = false;
+      var showCam = false;
 
       if (draftFace) {
         var picked = PaskoUI.FACES.filter(function (f) { return f.id === draftFace; })[0];
@@ -355,7 +421,7 @@
               class: 'linkbtn', type: 'button', style: 'font-size:0.85rem',
               onclick: function () { draftFace = ''; preferEmoji = true; refreshFaces(); }
             }, 'Hindi ako ito')));
-      } else if (!preferEmoji && avail.length > 0) {
+      } else if (!preferEmoji && !draftPhoto && avail.length > 0) {
         var shown = m.exact && !takenFaces[m.exact.id]
           ? [m.exact].concat(avail.filter(function (f) { return f.id !== m.exact.id; })).slice(0, 4)
           : avail.slice(0, 4);
@@ -368,17 +434,22 @@
         matchBox.append(h('button', {
           class: 'linkbtn face-more', type: 'button',
           onclick: function () { draftFace = ''; preferEmoji = true; refreshFaces(); }
-        }, 'Hindi ako ito / Bisita ako — pumili ng icon'));
-      } else if (trimmed.length >= 2 || preferEmoji) {
-        showEmoji = true;
-        emojiLabel.textContent = preferEmoji
-          ? 'Welcome, bisita! Pumili ng paborito mong icon:'
-          : 'Welcome! Pumili ng paborito mong icon:';
+        }, 'Hindi ako ito / Bisita ako — kukuha ako ng picture'));
+      } else if (trimmed.length >= 2 || preferEmoji || draftPhoto) {
+        showCam = true;
       }
 
+      camBox.style.display = showCam ? '' : 'none';
+      if (showCam) renderCamBox();
+      var showEmoji = showCam && emergencyEmoji && !draftPhoto;
       emojiWrap.style.display = showEmoji ? '' : 'none';
       if (showEmoji) renderEmojiButtons();
-      if (btnEl) { btnEl.textContent = ''; btnEl.append(avatar({ face: draftFace, emoji: draftEmoji }, 28), ' Join Game!'); }
+      var ready = !!(draftFace || draftPhoto || (emergencyEmoji && showEmoji));
+      if (btnEl) {
+        btnEl.textContent = '';
+        btnEl.append(avatar({ face: draftFace, emoji: draftEmoji }, 28), ' Join Game!');
+        btnEl.classList.toggle('dim', !ready);
+      }
     }
 
     var btnEl = null;
@@ -391,16 +462,23 @@
       class: 'col', onsubmit: function (e) {
         e.preventDefault();
         if (!draftName.trim()) { err.textContent = 'Type your name first.'; return; }
+        if (!draftFace && !draftPhoto && !emergencyEmoji) {
+          err.textContent = 'Kunan muna ng picture para makasali 📸';
+          takePhoto();
+          return;
+        }
         btn.disabled = true;
-        socket.emit('join', { name: draftName, emoji: draftEmoji, face: draftFace }, function (res) {
+        var sendPhoto = !draftFace && draftPhoto ? draftPhoto : '';
+        socket.emit('join', { name: draftName, emoji: draftEmoji, face: draftFace, photo: sendPhoto }, function (res) {
           btn.disabled = false;
           if (res && res.ok) {
             joinedSocket = true;
             me = res.you;
-            stored = { name: res.you.name, token: res.token, emoji: res.you.emoji, face: res.you.face || '' };
+            stored = { name: res.you.name, token: res.token, emoji: res.you.emoji, face: res.you.face || '', photo: sendPhoto };
             save(stored);
             joinError = '';
             if (res.reclaimed) toast('Welcome back, ' + res.you.name + '!');
+            if (res.reclaimed && sendPhoto && !res.you.photo) socket.emit('setPhoto', { photo: sendPhoto }, function () {});
             render(true);
             keepAwake();
           } else {
@@ -409,11 +487,11 @@
           }
         });
       }
-    }, input, matchBox, emojiWrap, err, btn);
+    }, input, matchBox, camBox, emojiWrap, err, btn);
     return h('div', { class: 'stack' },
       h('div', { class: 'center' }, emblem('emblem-sm'), h('h1', null, b.title), h('p', { class: 'sub' }, b.subtitle)),
       h('div', { class: 'card col' },
-        h('p', { class: 'lead' }, 'Enter your first name or nickname:'),
+        h('p', { class: 'lead' }, 'Ilagay ang pangalan o nickname mo:'),
         form));
   }
 
@@ -432,8 +510,20 @@
               clearStored(); me = null; draftName = oldName; render(true);
             });
           }
-        }, 'Change name / icon')),
-      reactionBar(),
+        }, 'Change name / icon'),
+        (!youNow().face) ? h('button', {
+          class: 'btn ghost', type: 'button',
+          onclick: function () {
+            PaskoUI.openCamera({ oval: true, w: 200, h: 250, maxLen: 52000, title: '📸 Kunan tayo!', onDone: function (err, url) {
+              if (err || !url) return;
+              socket.emit('setPhoto', { photo: url }, function (res) {
+                if (res && res.ok) { if (stored) { stored.photo = url; save(stored); } toast('✓ Na-update ang mukha mo!'); }
+                else toast((res && res.error) || 'Hindi na-save ang picture.');
+              });
+            } });
+          }
+        }, youNow().photo ? '🔄 Ulitin ang picture ko' : '📸 Magdagdag ng picture') : null),
+      reactionBar(true),
       h('div', { class: 'center' }, h('p', { class: 'sub' }, S.players.length + ' in lobby'), h('div', { class: 'chips', style: 'margin-top:8px' }, names)));
   }
 
@@ -502,7 +592,8 @@
       h('div', { class: 'qmeta' }, '🧪 TEST ROUND · Phone Check'),
       h('div', { class: 'qtext' }, S.q.text),
       optionButtons(a, true),
-      feedback);
+      feedback,
+      reactionBar(true));
   }
 
   function viewIntro() {
@@ -524,7 +615,7 @@
         h('div', { class: 'card center col leader-prompt-card' },
           h('div', { class: 'qmeta' }, '🌟 YOUR TURN · ROUND ' + S.round.n + ' · Q' + (q.i + 1) + '/' + q.total),
           h('div', { class: 'leader-who-row' }, avatar({ face: q.leaderFace, emoji: '🌟' }, 56),
-            h('div', { style: 'text-align:left' }, h('b', null, q.leaderName), q.leaderRole ? h('div', { class: 'sub' }, q.leaderRole) : null)),
+            h('div', { style: 'text-align:left' }, h('b', null, q.leaderName), h('div', { class: 'sub' }, '🔥 Ikaw ang nasa Hot Seat!'))),
           h('p', { class: 'sub' }, 'Tap your secret answer! The crowd will guess it next. 🤫')),
         h('div', { class: 'qtext' }, q.text),
         optionButtons(pendingAnswer ? pendingAnswer.optionId : null, !leaderSubmitting),
@@ -536,11 +627,10 @@
     return h('div', { class: 'stack' }, topbar(),
       h('div', { class: 'card center col leader-wait' },
         h('div', { class: 'qmeta' }, 'ROUND ' + S.round.n + ' · Q' + (q.i + 1) + '/' + q.total),
-        h('div', { class: 'big-face' }, avatar({ face: q.leaderFace, emoji: '🌟' }, 112)),
-        h('h2', null, 'Waiting for ' + q.leaderName + '…'),
-        q.leaderRole ? h('p', { class: 'sub' }, q.leaderRole) : null,
+        h('div', { class: 'big-face mystery-face' }, '🔥'),
+        h('h2', null, 'Hot Seat! 🔥'),
         h('p', { class: 'lead' }, q.text),
-        h('p', { class: 'sub' }, q.leaderConnected ? '🤫 Choosing their secret answer on their phone…' : '⏳ Waiting for ' + q.leaderName + ' to answer…')),
+        h('p', { class: 'sub' }, '🤫 May nasa Hot Seat ngayon at palihim siyang sumasagot sa phone niya. Sino kaya?')),
       reactionBar());
   }
 
@@ -562,7 +652,7 @@
       : a ? '✓ Sent! Pwede pa magpalit while timer is on.' : 'Tap your answer!';
     return h('div', { class: 'stack' }, topbar(),
       h('div', { class: 'timerrow' }, h('div', { class: 'timer' }, h('div', { class: 'timer-fill' })), h('div', { class: 'secs' }, '')),
-      h('div', { class: 'qmeta' }, 'Round ' + S.round.n + ' · Q' + (q.i + 1) + '/' + q.total + (q.leaderName ? ' · ' + q.leaderName : '')),
+      h('div', { class: 'qmeta' }, 'Round ' + S.round.n + ' · Q' + (q.i + 1) + '/' + q.total + (q.mode === 'leader' ? ' · 🔥 Hot Seat' : '')),
       h('div', { class: 'qtext' }, q.text),
       optionButtons(a, true),
       h('div', { class: 'status' + (pendingAnswer ? ' pending' : a ? ' ok' : '') }, statusText));
@@ -578,10 +668,12 @@
     if (isLeaderSeat) title = 'Hot Seat Bonus! 🌟';
     else if (!answered) title = 'No answer 😅';
     else if (q.mode === 'leader') title = won ? 'Spot on! 🎉' : 'Nice try! 😅';
+    else if (q.mode === 'trivia') title = won ? 'Tama! ⚡' : 'Mali 😅';
     else title = won ? 'Majority match! 🎉' : 'Not the majority 😅';
     var info;
     if (!rv.winners.length) info = h('div', { class: 'answerbox' }, 'No answers recorded.');
     else if (q.mode === 'leader') info = h('div', { class: 'answerbox' }, q.leaderName, '’s pick: ', h('b', null, winnerText));
+    else if (q.mode === 'trivia') info = h('div', { class: 'answerbox' }, 'Tamang sagot: ', h('b', null, winnerText));
     else info = h('div', { class: 'answerbox' }, (rv.winners.length > 1 ? 'Tie: ' : 'Top pick: '), h('b', null, winnerText));
     return h('div', { class: 'stack' }, topbar(),
       h('div', { class: 'result ' + cls },
@@ -607,6 +699,33 @@
       reactionBar());
   }
 
+  function myAwards() {
+    return ((S && S.awards) || []).filter(function (a) { return (a.people || []).some(function (x) { return x.pid === me.pid; }); });
+  }
+
+  function viewAwards() {
+    var n = (S.awards || []).length;
+    return h('div', { class: 'stack' }, topbar(),
+      h('div', { class: 'card center col' },
+        h('div', { class: 'big-face' }, '🏆'),
+        h('h1', null, 'JLBC Awards Night'),
+        h('p', { class: 'lead' }, 'Tingnan ang big screen! May ' + n + ' special awards ngayong gabi — baka ikaw ang susunod! 👀'),
+        h('p', { class: 'sub' }, 'Habang naghihintay, mag-react at mag-Snap ng live selfie!')),
+      reactionBar(true));
+  }
+
+  function viewParty() {
+    var mine = myAwards();
+    return h('div', { class: 'stack' }, topbar(),
+      h('div', { class: 'card center col' },
+        h('div', { class: 'big-face' }, avatar(youNow(), 120)),
+        h('h1', null, '🎉 Party Time!'),
+        h('p', { class: 'lead' }, 'Tingnan mo ang mukha mo sa big screen — sumayaw na! 💃🕺'),
+        mine.length ? h('p', { class: 'sub' }, '🏅 ' + mine.map(function (a) { return a.icon + ' ' + a.title; }).join(' · ')) : null),
+      h('button', { class: 'btn', type: 'button', onclick: function () { saveResultCard(rankOf(me.pid), youNow()); } }, '📸 Save my result card'),
+      reactionBar(true));
+  }
+
   function viewFinal() {
     var y = youNow();
     var r = rankOf(me.pid);
@@ -617,8 +736,78 @@
       h('ul', { class: 'mini' }, top.map(function (p, i) {
         return h('li', { class: p.pid === me.pid ? 'me' : '' }, h('span', { class: 'nm' }, ['🥇', '🥈', '🥉'][i] + ' ', nameTag(p, 28)), h('b', null, p.score));
       })),
+      myAwards().length ? h('div', { class: 'card center col' }, h('b', null, '🏅 Mga Award Mo'), myAwards().map(function (a) { return h('div', { class: 'lead' }, a.icon + ' ' + a.title); })) : null,
+      h('button', { class: 'btn', type: 'button', onclick: function () { saveResultCard(r, y); } }, '📸 Save my result card'),
       reactionBar(),
       h('p', { class: 'lead center' }, 'Merry Christmas! God bless us all. 🎄'));
+  }
+
+  // Draws a shareable 1080×1350 PNG of the player's result (no network, no photo upload).
+  function saveResultCard(rank, y) {
+    var W = 1080, H = 1350, cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    var c = cv.getContext('2d');
+    if (!c) { toast('Cannot make the card on this phone.'); return; }
+    var g = c.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#5c1018'); g.addColorStop(0.55, '#280a12'); g.addColorStop(1, '#111827');
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    c.strokeStyle = '#f8be00'; c.lineWidth = 14; c.strokeRect(36, 36, W - 72, H - 72);
+    function text(t, x, yy, size, color, weight, font) {
+      c.fillStyle = color; c.textAlign = 'center';
+      c.font = (weight || '800') + ' ' + size + 'px ' + (font || 'Georgia, serif');
+      var s = String(t);
+      while (c.measureText(s).width > W - 150 && size > 24) { size -= 4; c.font = (weight || '800') + ' ' + size + 'px ' + (font || 'Georgia, serif'); }
+      c.fillText(s, x, yy);
+    }
+    var b = (S && S.branding) || {};
+    var ordinalTxt = ordinal(rank);
+    function finish(img) {
+      if (img === 'photo') { /* already drawn */ }
+      else if (img) { try { c.drawImage(img, W / 2 - 170, 330, 340, 340); } catch (e) {} }
+      else text((y && y.emoji) || me.emoji || '⭐', W / 2, 560, 220, '#fff', '400', 'sans-serif');
+      text(me.name, W / 2, img === 'photo' ? 820 : 780, 96, '#fff7e6');
+      text('Rank ' + ordinalTxt, W / 2, 960, 150, '#ffd95e');
+      text('⭐ ' + ((y && y.score) || 0) + ' Stars', W / 2, 1070, 84, '#52e59a', '800', 'Segoe UI, Arial, sans-serif');
+      text('Merry Christmas! 🎄', W / 2, 1180, 56, '#fff7e6', '700', 'Segoe UI, Arial, sans-serif');
+      text('December 20, 2026', W / 2, 1250, 44, '#d6ccba', '600', 'Segoe UI, Arial, sans-serif');
+      cv.toBlob(function (blob) {
+        if (!blob) { toast('Could not save the card.'); return; }
+        var file = null;
+        try { file = new File([blob], 'my-christmas-fellowship-result.png', { type: 'image/png' }); } catch (e) {}
+        if (file && navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
+          navigator.share({ files: [file], title: 'My Christmas Fellowship result' }).catch(function () {});
+          return;
+        }
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = 'my-christmas-fellowship-result.png';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 5000);
+        toast('📸 Saved to your downloads!');
+      }, 'image/png');
+    }
+    // title
+    text(b.title || 'JLBC Christmas Fellowship', W / 2, 160, 76, '#fff7e6');
+    text('(Jesus The Living Bread Church)', W / 2, 235, 44, '#52e59a', '800', 'Segoe UI, Arial, sans-serif');
+    var face = (y && y.face) || me.face;
+    if (y && y.photo && y.pid) {
+      var pim = new Image();
+      pim.onload = function () {
+        // oval cut-out with a white sticker rim
+        var cx = W / 2, cy = 500, rx = 170, ry = 212;
+        c.save(); c.beginPath(); c.ellipse(cx, cy, rx + 12, ry + 12, 0, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill(); c.restore();
+        c.save(); c.beginPath(); c.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); c.clip();
+        try { c.drawImage(pim, cx - rx, cy - ry, rx * 2, ry * 2); } catch (e) {}
+        c.restore();
+        finish('photo');
+      };
+      pim.onerror = function () { finish(null); };
+      pim.src = '/api/pface/' + encodeURIComponent(y.pid) + '?r=' + y.photo;
+    } else if (face) {
+      var im = new Image();
+      im.onload = function () { finish(im); };
+      im.onerror = function () { finish(null); };
+      im.src = '/avatars/' + face + '.png?v=3.7.0';
+    } else finish(null);
   }
 
   function tick() {

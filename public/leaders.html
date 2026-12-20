@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5c1018">
 <title>Leaders Setup · JLBC Christian Fellowship (Jesus The Living Bread Church)</title>
-<link rel="icon" type="image/png" href="/favicon.png?v=3.5.3">
-<link rel="stylesheet" href="/style.css?v=3.5.3">
+<link rel="icon" type="image/png" href="/favicon.png?v=3.7.0">
+<link rel="stylesheet" href="/style.css?v=3.7.0">
 </head>
 <body class="player vip">
 <main id="app" class="wrap"></main>
-<script src="/common.js?v=3.5.3"></script>
+<script src="/common.js?v=3.7.0"></script>
 <script>
 (function () {
   'use strict';
@@ -83,7 +83,10 @@
           }, o.label);
         }));
     });
-    var saveBtn = h('button', { class: 'btn', type: 'button', onclick: save }, 'Save My Answers');
+    var saveBtn = h('div', { class: 'col' },
+      h('button', { class: 'btn', type: 'button', onclick: save }, 'Save My Answers'),
+      (d.name.trim() || Object.keys(d.answers).length) ? h('button', { class: 'btn ghost', type: 'button', onclick: clearMine }, '🗑 Clear my saved answers') : null,
+      h('p', { class: 'sub center' }, 'Tip: if you join the game on your phone on the day, you answer live and these backups are not needed.'));
     var scroll = window.scrollY;
     app.replaceChildren(
       h('div', { class: 'center' }, emblem('emblem-sm'), h('h1', null, 'Leaders Setup'),
@@ -93,6 +96,19 @@
       qs, saveBtn,
       h('p', { class: msgOk ? 'okmsg' : 'err', role: 'status' }, msg));
     window.scrollTo(0, scroll);
+  }
+
+  function clearMine() {
+    if (!confirm('Clear this leader\'s saved name and answers?')) return;
+    fetch('/api/leaders', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: key, slot: slot, name: '', answers: {} })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        if (res.ok) { draft[slot] = { name: '', answers: {} }; msg = '✓ Cleared.'; msgOk = true; }
+        else { msg = res.j.error || 'Could not clear.'; msgOk = false; }
+        render();
+      }).catch(function () { msg = 'No connection. Try again.'; msgOk = false; render(); });
   }
 
   function save() {

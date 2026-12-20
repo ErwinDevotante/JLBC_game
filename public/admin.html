@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5c1018">
 <title>Live Admin &amp; Editor · JLBC Christian Fellowship</title>
-<link rel="icon" type="image/png" href="/favicon.png?v=3.5.3.2">
-<link rel="stylesheet" href="/style.css?v=3.5.3.2">
+<link rel="icon" type="image/png" href="/favicon.png?v=3.7.0">
+<link rel="stylesheet" href="/style.css?v=3.7.0">
 </head>
 <body class="admin">
 <main id="app" class="wrap"></main>
 <div id="savebar" class="savebar" hidden></div>
-<script src="/faces.js?v=3.5.3.2"></script>
-<script src="/common.js?v=3.5.3.2"></script>
-<script src="/ws-client.js?v=3.5.3.2"></script>
+<script src="/faces.js?v=3.7.0"></script>
+<script src="/common.js?v=3.7.0"></script>
+<script src="/ws-client.js?v=3.7.0"></script>
 <script>
 (function () {
   'use strict';
@@ -47,19 +47,67 @@
     setTimeout(function () { t.remove(); }, 2800);
   }
 
+  // ---- Live view render gate -------------------------------------------------
+  // Every answer pushes a state update to hosts. Rebuilding the whole DOM on each one
+  // swallowed taps (mouse-down and mouse-up landed on different elements). So we:
+  //   (a) skip renders when nothing visible changed, (b) cap renders at ~5/sec,
+  //   (c) hold renders while a finger/mouse is down and for a moment after release.
+  var pressing = false, renderQueued = false, renderTimer = null, releaseTimer = null, lastLiveSig = '';
+  function liveSig() {
+    var st = S || {};
+    return JSON.stringify([
+      wsConnected, st.phase, st.paused, st.round && st.round.n,
+      st.q && [st.q.i, st.q.text, st.q.leaderName, st.q.leaderConnected],
+      st.answeredCount, st.connectedCount,
+      (st.players || []).map(function (p) { return [p.pid, p.name, p.face, p.photo, p.connected, p.answered, p.score]; }),
+      st.hostPowers, st.awardIdx, st.tbReady, st.tbRound,
+      leadersInfo && leadersInfo.readyCount, st.leaders && st.leaders.ready,
+      st.announce && st.announce.id, st.undo && st.undo.label, st.offlineCount, st.defaultKeyWarn, st.photoReactsEnabled,
+      (st.leaderStatus || []).map(function (l) { return [l.name, l.online, l.joined, l.backup, l.playerName]; }),
+      gameStatus && [gameStatus.phase, gameStatus.round, gameStatus.paused]
+    ]);
+  }
+  function requestLiveRender() {
+    if (tab !== 'live' || !content) return;
+    if (pressing) { renderQueued = true; return; }
+    if (renderTimer) return;
+    renderTimer = setTimeout(function () {
+      renderTimer = null;
+      if (tab !== 'live' || !content) return;
+      if (pressing) { renderQueued = true; return; }
+      if (liveSig() === lastLiveSig) return;
+      render();
+    }, 200);
+  }
+  document.addEventListener('pointerdown', function () {
+    pressing = true;
+    if (releaseTimer) { clearTimeout(releaseTimer); releaseTimer = null; }
+  }, true);
+  ['pointerup', 'pointercancel'].forEach(function (evName) {
+    document.addEventListener(evName, function () {
+      if (releaseTimer) clearTimeout(releaseTimer);
+      // keep the DOM stable until after the click event has fired
+      releaseTimer = setTimeout(function () {
+        releaseTimer = null;
+        pressing = false;
+        if (renderQueued) { renderQueued = false; requestLiveRender(); }
+      }, 350);
+    }, true);
+  });
+
   function connectLive() {
     if (socket || !key) return;
     socket = window.io({ reconnectionDelayMax: 3000 });
     socket.on('connect', function () {
       wsConnected = true;
-      socket.emit('host:hello', { key: key }, function (res) {
+      socket.emit('host:hello', { key: key, as: 'admin' }, function (res) {
         wsConnected = !!(res && res.ok);
         if (tab === 'live' && content) render();
       });
     });
     socket.on('disconnect', function () {
       wsConnected = false;
-      if (tab === 'live' && content) render();
+      if (tab === 'live' && content) requestLiveRender();
     });
     socket.on('connect_error', function () {
       wsConnected = false;
@@ -76,7 +124,7 @@
       };
       // Only re-render DOM when on Live tab so editor inputs never lose focus!
       if (tab === 'live' && content) {
-        render();
+        requestLiveRender();
       } else {
         var pill = document.getElementById('liveStatusPill');
         if (pill) pill.textContent = statusLabel();
@@ -110,7 +158,7 @@
   function validateContent(c) {
     if (!c || !c.branding || !c.settings || !c.test || !c.rounds) return 'Invalid game structure.';
     if (!String(c.test.text || '').trim()) return 'Test Round question cannot be blank.';
-    for (var rn = 1; rn <= 3; rn++) {
+    for (var rn = 1; rn <= 4; rn++) {
       var R = c.rounds[rn];
       if (!R || !Array.isArray(R.questions) || !R.questions.length) return 'Round ' + rn + ' needs at least 1 question.';
       for (var i = 0; i < R.questions.length; i++) {
@@ -172,15 +220,23 @@
       });
   }
 
+  var actionBusy = false, nextLockUntil = 0;
   function runAction(action, extra, confirmMsg) {
+    if (actionBusy) return;
+    if (action === 'next' || action === 'skipRound') {
+      // a double-tap must never skip a whole reveal/round
+      if (Date.now() < nextLockUntil) { toast('Wait a moment…'); return; }
+    }
     if (confirmMsg && !confirm(confirmMsg)) return;
+    if (action === 'next' || action === 'skipRound') nextLockUntil = Date.now() + 1300;
+    actionBusy = true;
     var body = Object.assign({ key: key, action: action }, extra || {});
     fetch('/api/admin/action', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body)
     })
-      .then(function (r) { return r.json(); })
+      .then(function (r) { actionBusy = false; return r.json(); })
       .then(function (d) {
         if (d && d.ok) {
           gameStatus = d.gameStatus || gameStatus;
@@ -193,7 +249,15 @@
             leaderOverride: 'Secret leader answer locked in!',
             adjustScore: 'Score updated!',
             kick: 'Player removed!',
-            reset: 'Game reset to Lobby!'
+            reset: 'Game reset to Lobby!',
+            undo: 'Undone!',
+            announce: 'Banner is live!',
+            clearAnnounce: 'Banner hidden.',
+            callLeaders: 'Called the missing leaders on screen!',
+            clearBackups: 'Backup answers cleared!',
+            launchTiebreak: 'Tiebreaker launched!',
+            endTiebreak: 'Tiebreaker ended.',
+            hostPowers: (extra && extra.on) ? 'Projector controls are ON' : 'Projector controls are OFF'
           };
           toast('✓ ' + (labels[action] || 'Done!'));
           if (tab === 'live') render();
@@ -201,7 +265,7 @@
           toast((d && d.error) || 'Action failed.');
         }
       })
-      .catch(function () { toast('Could not reach server.'); });
+      .catch(function () { actionBusy = false; toast('Could not reach server.'); });
   }
 
   function markDirty() {
@@ -259,14 +323,16 @@
     var r = rn ? 'Round ' + rn + ' · ' : '';
     var paused = S ? S.paused : (gameStatus && gameStatus.paused);
     var lname = (S && S.q && S.q.leaderName) || (gameStatus && gameStatus.leaderName) || 'Leader';
-    if (p === 'lobby') return 'Lobby (' + (S ? S.players.length : 0) + ' joined)';
+    if (p === 'lobby') return S ? 'Lobby (' + S.players.length + ' joined)' : 'Lobby · connecting…';
     if (p === 'test') return 'Test Round';
     if (p === 'intro') return r + 'Intro';
     if (p === 'leader_pick') return r + 'Waiting for ' + lname;
     if (p === 'ask') return r + (paused ? 'Paused' : 'Answering (' + (S ? S.answeredCount + '/' + S.connectedCount : '…') + ')');
     if (p === 'reveal') return r + 'Reveal (Manual Next)';
     if (p === 'board') return r + 'Standings';
+    if (p === 'awards') return 'Awards Night (' + ((S.awardIdx || 0) + 1) + '/' + ((S.awards || []).length) + ')';
     if (p === 'final') return 'Final Podium';
+    if (p === 'party') return 'Party Loop 🎉';
     return p;
   }
 
@@ -285,33 +351,41 @@
         h('button', { class: 'btn', type: 'submit' }, 'Open Admin')));
   }
 
-  function isPlayerLeaderMatch(p, leaderName, leaderFace) {
-    if (!p) return false;
-    if (leaderFace && p.face && p.face.toLowerCase() === leaderFace.toLowerCase()) return true;
-    var ln = String(leaderName || '').trim().toLowerCase();
-    var pn = String(p.name || '').trim().toLowerCase();
-    return !!(ln && pn && (pn === ln || pn.split(/\s+/).indexOf(ln) !== -1));
-  }
-
-  function uniqueR2Leaders() {
-    var seen = {};
-    var out = [];
-    ((content && content.rounds && content.rounds[2] && content.rounds[2].questions) || []).forEach(function (q) {
-      var nm = q.leaderName;
-      if (!nm || seen[nm.toLowerCase()]) return;
-      seen[nm.toLowerCase()] = true;
-      out.push({ name: nm, face: q.leaderFace || nm.toLowerCase(), role: q.leaderRole || '' });
-    });
-    return out;
+  // The server is the single source of truth for who counts as a leader (same code the game uses).
+  function isLeaderSeatPlayer(pl, q) {
+    if (!pl || !q || q.mode !== 'leader' || !S || !S.leaderStatus) return false;
+    return S.leaderStatus.some(function (l) { return l.name === q.leaderName && l.playerName && l.playerName === pl.name; });
   }
 
   function viewLiveMonitor() {
     var p = (S && S.phase) || (gameStatus && gameStatus.phase) || 'lobby';
     var players = (S && S.players) || [];
     var q = S && S.q;
-    var nextTxt = p === 'lobby' ? '▶ Start Test Round' : p === 'test' ? '▶ Start Round 1' : p === 'intro' ? '▶ Start Round' : p === 'leader_pick' ? '⏭ Skip Leader Q' : p === 'ask' ? '⏭ Show Answer' : p === 'reveal' ? '⏭ Next' : '▶ Next Round';
+    var nextTxt = p === 'lobby' ? '▶ Start Test Round' : p === 'test' ? '▶ Start Round 1' : p === 'intro' ? '▶ Start Round' : p === 'leader_pick' ? '⏭ Skip Leader Q' : p === 'ask' ? '⏭ Show Answer' : p === 'reveal' ? '⏭ Next' : p === 'awards' ? '🏆 Next Award' : p === 'final' ? '🎉 Start the Party' : '▶ Next Round';
 
     var blocks = [];
+
+    // 0. Never show fake zeros: say clearly when live data is missing or stale
+    if (!S) {
+      blocks.push(h('div', { class: 'card col warn-card' },
+        h('b', null, '⏳ Connecting to the live game…'),
+        h('p', { class: 'sub' }, 'Player lists appear here once connected. If this stays for more than a few seconds, check the internet and the host key. Buttons below still work.')));
+    } else if (!wsConnected) {
+      blocks.push(h('div', { class: 'card col warn-card' },
+        h('b', null, '⚠️ Live link lost — reconnecting…'),
+        h('p', { class: 'sub' }, 'The lists below may be out of date until it reconnects.'),
+        h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { if (socket) socket.forceReconnect(); } }, '🔄 Reconnect now')));
+    }
+
+    // 0b. Undo last score change / kick (60 s)
+    if (S && S.undo) {
+      blocks.push(h('div', { class: 'card undo-card' },
+        h('span', null, '↩ Last change: ', h('b', null, S.undo.label)),
+        h('button', { class: 'btn sm', type: 'button', onclick: function () { runAction('undo'); } }, 'Undo')));
+    }
+
+    // 0c. Rehearsal checklist (lobby / test round only)
+    if (S && (p === 'lobby' || p === 'test')) blocks.push(viewChecklist());
 
     // 1. Live Round Controls
     blocks.push(h('div', { class: 'card admin-live-bar' },
@@ -319,12 +393,36 @@
         h('span', { style: 'display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap' }, h('b', null, '🎮 Live Round Controls ' + (wsConnected ? '🟢' : '🟡')), !wsConnected && socket ? h('button', { class: 'btn xs ghost', type: 'button', onclick: function () { socket.forceReconnect(); toast('Reconnecting…'); } }, '🔄 Reconnect') : null),
         h('span', { class: 'rchip', id: 'liveStatusPill' }, statusLabel())),
       h('div', { class: 'admin-links' },
-        p !== 'final' ? h('button', { class: 'btn sm', type: 'button', onclick: function () { runAction('next'); } }, nextTxt) : null,
+        p !== 'party' ? h('button', { class: 'btn sm', type: 'button', onclick: function () { runAction('next'); } }, nextTxt) : null,
         (p === 'ask') ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('addTime'); } }, '+10s') : null,
         (p === 'ask') ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('pause'); } }, (S && S.paused) ? '▶ Resume' : '⏸ Pause') : null,
         (p === 'ask' || p === 'reveal') ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('reopen', null, 'Re-open this question and reset its answers (and scores if already revealed)?'); } }, '↺ Re-open Question') : null,
-        (p !== 'lobby' && p !== 'final') ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('skipRound', null, 'Skip to the next round?'); } }, '⏭ Skip Round') : null,
+        (p !== 'lobby' && p !== 'final' && p !== 'party') ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('skipRound', null, 'Skip to the next round?'); } }, '⏭ Skip Round') : null,
         p !== 'lobby' ? h('button', { class: 'btn sm danger', type: 'button', onclick: function () { runAction('reset', null, 'Reset all scores and return to Lobby?'); } }, '↻ Reset Game') : null)));
+
+    // 1a. Tiebreaker (Round 4)
+    if (S && (S.tbReady || S.tbRound)) {
+      blocks.push(h('div', { class: 'card col' },
+        h('div', { class: 'admin-live-info' }, h('b', null, '⚡ Sudden Death Tiebreaker'),
+          h('span', { class: 'rchip' }, S.tbRound ? 'Running' : 'Auto-starts if 2+ tie for #1')),
+        h('div', { class: 'admin-links' },
+          S.tbReady ? h('button', { class: 'btn sm', type: 'button', onclick: function () { runAction('launchTiebreak', null, 'Launch the Sudden Death tiebreaker now?'); } }, '⚡ Launch Tiebreaker') : null,
+          S.tbRound ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('endTiebreak', null, 'End the tiebreaker and show the podium?'); } }, '⏭ End & Show Podium') : null)));
+    }
+
+    // 1b. Host-screen powers (media booth emergency switch) — default OFF
+    if (S) {
+      var hp = !!S.hostPowers;
+      blocks.push(h('div', { class: 'card col powers-card' + (hp ? ' on' : '') },
+        h('div', { class: 'admin-live-info' },
+          h('b', null, '🎛️ Projector (Host page) controls'),
+          h('span', { class: 'rchip' }, hp ? '🟢 ON — host page can run the game' : '🔒 OFF — host page is display-only')),
+        h('p', { class: 'sub' }, 'Keep this OFF so nobody at the media booth presses something by accident. Turn it ON only in an emergency (for example if your phone dies) and then OFF again.'),
+        h('button', {
+          class: 'btn sm ' + (hp ? 'danger' : ''), type: 'button',
+          onclick: function () { runAction('hostPowers', { on: !hp }, hp ? null : 'Allow the Host (projector) page to control the game? Use only for emergencies.'); }
+        }, hp ? '🔒 Turn OFF projector controls' : '🔓 Turn ON projector controls')));
+    }
 
     // 2. Emergency Leader Override (only during leader_pick)
     if (p === 'leader_pick' && q) {
@@ -343,21 +441,28 @@
     }
 
     // 3. Secret Admin-Only Leader Check (hidden from big screen!)
-    var roster = uniqueR2Leaders();
-    if (roster.length) {
-      var joinedCount = 0;
+    var roster = (S && S.leaderStatus) || [];
+    if (S && roster.length) {
+      var joinedCount = roster.filter(function (L) { return L.online; }).length;
+      var anyBackup = roster.some(function (L) { return L.backup; });
       var pills = roster.map(function (L) {
-        var matched = players.find(function (pl) { return isPlayerLeaderMatch(pl, L.name, L.face); });
-        var cls = matched ? (matched.connected ? 'online' : 'offline') : 'missing';
-        if (matched && matched.connected) joinedCount++;
-        var tag = matched ? (matched.connected ? '✅ ' + matched.name : '💤 ' + matched.name + ' (off)') : '⏳ ' + L.name;
-        return h('span', { class: 'leader-pill ' + cls }, avatar({ face: L.face }, 26), ' ', tag);
+        var cls = L.joined ? (L.online ? 'online' : 'offline') : 'missing';
+        var tag = L.joined ? (L.online ? '✅ ' + L.playerName : '💤 ' + L.playerName + ' (off)') : '⏳ ' + L.name;
+        return h('span', { class: 'leader-pill ' + cls, title: L.backup ? 'Backup answers are saved for this leader, so their questions start immediately without a live pick.' : '' },
+          avatar({ face: L.face }, 26), ' ', tag, L.backup ? ' 📝' : '',
+          L.backup ? h('button', { class: 'pill-x', type: 'button', title: 'Clear this leader\'s saved backup answers', onclick: function () { runAction('clearBackups', { slot: L.backupSlot }, 'Clear the saved backup answers for ' + L.name + '?'); } }, '✕') : null);
       });
       blocks.push(h('div', { class: 'card col' },
         h('div', { class: 'admin-live-info' },
           h('h2', null, '🔒 Secret Leader Check (' + joinedCount + '/' + roster.length + ' online)'),
           h('span', { class: 'sub' }, 'Admin-only — hidden from projector')),
-        h('div', { class: 'leader-check-grid' }, pills)));
+        h('div', { class: 'leader-check-grid' }, pills),
+        h('div', { class: 'admin-links' },
+          joinedCount < roster.length ? h('button', { class: 'btn sm', type: 'button', onclick: function () { runAction('callLeaders'); } }, '📣 Call missing leaders on screen') : null,
+          anyBackup ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('clearBackups', null, 'Clear ALL saved backup answers for every leader?'); } }, '🗑 Clear all backup answers') : null),
+        anyBackup
+          ? h('p', { class: 'sub' }, '📝 = backup answers were pre-saved on the Leaders page, so that leader\'s questions skip the live pick. Clear them if that was only a rehearsal.')
+          : null));
     }
 
     // 4. Live Who Answered / Not Answered Yet / Offline
@@ -366,7 +471,7 @@
       var waiting = [];
       var offline = [];
       players.forEach(function (pl) {
-        if (p === 'ask' && q && q.mode === 'leader' && isPlayerLeaderMatch(pl, q.leaderName, q.leaderFace)) return;
+        if (p === 'ask' && isLeaderSeatPlayer(pl, q)) return;
         if (!pl.connected) offline.push(pl);
         else if (pl.answered) answered.push(pl);
         else waiting.push(pl);
@@ -393,7 +498,7 @@
 
     // 5. Emergency Player Controls (Score adjust & Kick)
     var sortedPlayers = players.slice().sort(function (a, b) { return b.score - a.score || a.name.localeCompare(b.name); });
-    blocks.push(h('div', { class: 'card col' },
+    if (S) blocks.push(h('div', { class: 'card col' },
       h('div', { class: 'admin-live-info' },
         h('h2', null, '👥 Players & Emergency Controls (' + players.length + ')'),
         h('span', { class: 'sub' }, 'Adjust scores or kick duplicate phones')),
@@ -410,7 +515,109 @@
           }))
         : h('p', { class: 'sub' }, 'No players joined yet.')));
 
+    if (S) blocks.push(viewAnnounceCard());
+    blocks.push(viewBackupCard());
     return h('div', { class: 'col' }, blocks);
+  }
+
+  function viewChecklist() {
+    var roster = S.leaderStatus || [];
+    var online = roster.filter(function (L) { return L.online; }).length;
+    var backups = roster.filter(function (L) { return L.backup; }).length;
+    var secs = content && content.settings ? content.settings.questionSeconds : '?';
+    var items = [
+      [wsConnected, 'Live link to the server', wsConnected ? 'connected' : 'reconnecting…'],
+      [online === roster.length && roster.length > 0, 'Leaders online', online + ' / ' + roster.length + (online < roster.length ? ' — use “Call missing leaders”' : '')],
+      [!S.defaultKeyWarn, 'Host key changed from default', S.defaultKeyWarn ? 'still the default key — anyone could open /admin' : 'custom key set'],
+      [backups === 0, 'No leftover backup answers', backups ? backups + ' leader(s) have saved answers, so their live pick is skipped (clear if unintended)' : 'live pick will be used'],
+      [S.players.length > 0, 'Players joined', S.players.length + ' joined, ' + (S.offlineCount || 0) + ' offline'],
+      [(S.offlineCount || 0) === 0, 'Everybody is online', (S.offlineCount || 0) ? 'tap 🧹 on the projector to drop stale phones' : 'all phones connected'],
+      [true, 'Photo reactions', S.photoReactsEnabled ? 'ON' : 'OFF (toggle on the projector)'],
+      [!S.hostPowers, 'Projector controls', S.hostPowers ? 'ON — turn OFF unless you need it' : 'OFF (display-only) — good'],
+      [true, 'Question timer', secs + ' seconds (change in ⚙️ Setup)']
+    ];
+    var bad = items.filter(function (i) { return !i[0]; }).length;
+    return h('div', { class: 'card col ' + (bad ? 'check-warn' : 'check-ok') },
+      h('div', { class: 'admin-live-info' },
+        h('h2', null, '✅ Rehearsal checklist'),
+        h('span', { class: 'rchip' }, bad ? bad + ' to check' : 'All good — ready! 🎉')),
+      h('ul', { class: 'checklist' }, items.map(function (i) {
+        return h('li', { class: i[0] ? 'ok' : 'bad' }, h('span', { class: 'ck' }, i[0] ? '✅' : '⚠️'), h('b', null, i[1]), h('span', { class: 'sub' }, i[2]));
+      })));
+  }
+
+  var announceDraft = '';
+  var announceSecs = 15;
+  function viewAnnounceCard() {
+    var input = h('input', { type: 'text', maxlength: '140', placeholder: 'Message for the big screen + all phones…', value: announceDraft, 'aria-label': 'Announcement text',
+      oninput: function (e) { announceDraft = e.target.value; } });
+    var quick = ['🙏 Please be seated — we are starting!', '📱 Scan the QR code to join the game!', '⏳ Waiting for everyone — please answer now!', '🎉 Great job, everyone!'];
+    var live = S.announce;
+    return h('div', { class: 'card col' },
+      h('div', { class: 'admin-live-info' }, h('h2', null, '📣 Announcement banner'),
+        live ? h('span', { class: 'rchip' }, 'Showing now') : h('span', { class: 'sub' }, 'Appears on the projector and every phone')),
+      input,
+      h('div', { class: 'admin-links' }, quick.map(function (t) {
+        return h('button', { class: 'btn xs ghost', type: 'button', onclick: function () { runAction('announce', { text: t, seconds: announceSecs }); } }, t);
+      })),
+      h('div', { class: 'admin-links' },
+        h('button', { class: 'btn sm', type: 'button', onclick: function () { if (!announceDraft.trim()) { toast('Type a message first.'); return; } runAction('announce', { text: announceDraft, seconds: announceSecs }); } }, '📣 Show for ' + announceSecs + 's'),
+        h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { announceSecs = announceSecs === 15 ? 30 : announceSecs === 30 ? 60 : 15; render(); } }, '⏱ ' + announceSecs + 's'),
+        live ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('clearAnnounce'); } }, '✕ Hide now') : null),
+      h('div', { class: 'qr-mini' },
+        h('img', { src: '/qr.svg?u=' + encodeURIComponent(location.origin + '/'), alt: 'Player QR', width: 120, height: 120 }),
+        h('span', { class: 'sub' }, 'Player QR — show this to a late leader or guest. Same link as the projector lobby.')));
+  }
+
+  function downloadBackup() {
+    fetch('/api/admin/export?key=' + encodeURIComponent(key))
+      .then(function (r) { if (!r.ok) throw new Error('x'); return r.json(); })
+      .then(function (d) {
+        var blob = new Blob([JSON.stringify(d)], { type: 'application/json' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        var t = new Date(); var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+        a.download = 'jlbc-game-backup-' + pad(t.getHours()) + pad(t.getMinutes()) + '.json';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 5000);
+        toast('💾 Backup saved — keep this file safe.');
+      })
+      .catch(function () { toast('Could not download the backup.'); });
+  }
+
+  function restoreBackup() {
+    var inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.json,application/json';
+    inp.onchange = function () {
+      var f = inp.files && inp.files[0];
+      if (!f) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var data;
+        try { data = JSON.parse(String(reader.result || '')); } catch (e) { toast('That is not a valid backup file.'); return; }
+        var n = data && data.state && data.state.players ? data.state.players.length : 0;
+        if (!confirm('Restore this backup? It REPLACES the current players, scores, questions and game position (' + n + ' players in the file).')) return;
+        fetch('/api/admin/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: key, data: data }) })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.ok) { toast('✓ Restored ' + d.players + ' players (' + d.phase + '). Phones reconnect on their own.'); load(); }
+            else toast((d && d.error) || 'Restore failed.');
+          })
+          .catch(function () { toast('Could not reach server.'); });
+      };
+      reader.readAsText(f);
+    };
+    inp.click();
+  }
+
+  function viewBackupCard() {
+    return h('div', { class: 'card col' },
+      h('div', { class: 'admin-live-info' }, h('h2', null, '💾 Save / restore this game'),
+        h('span', { class: 'sub' }, 'If the server or phone ever breaks mid-game')),
+      h('p', { class: 'sub' }, 'Downloads every player, score, question and the exact game position. Restoring puts everything back; players’ phones reconnect by themselves.'),
+      h('div', { class: 'admin-links' },
+        h('button', { class: 'btn sm', type: 'button', onclick: downloadBackup }, '⬇️ Download game backup'),
+        h('button', { class: 'btn sm ghost', type: 'button', onclick: restoreBackup }, '⬆️ Restore a backup')));
   }
 
   function fieldText(label, val, onChange, multiline) {
@@ -488,22 +695,23 @@
     var qCards = R.questions.map(function (q, idx) {
       return h('div', { class: 'qcard' },
         h('div', { class: 'qcard-hdr' },
-          h('b', null, 'Q' + (idx + 1) + (rn === 2 && q.leaderName ? ' · 🌟 ' + q.leaderName + (q.leaderRole ? ' (' + q.leaderRole + ')' : '') : '')),
+          h('b', null, 'Q' + (idx + 1) + (rn === 2 && q.leaderName ? ' · 🔥 ' + q.leaderName : '')),
           h('div', { class: 'qcard-actions' },
             idx > 0 ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { move(idx, -1); } }, '↑') : null,
             idx < R.questions.length - 1 ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { move(idx, 1); } }, '↓') : null,
             R.questions.length > 1 ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { R.questions.splice(idx, 1); markDirty(); render(); } }, '🗑️') : null)),
         rn === 2
           ? h('div', { class: 'field-grid' },
-              fieldText('Assigned Leader Name', q.leaderName || '', function (v) { q.leaderName = v; q.leaderFace = v.trim().toLowerCase(); }),
-              fieldText('Role Label', q.leaderRole || '', function (v) { q.leaderRole = v; }))
+              fieldText('Assigned Leader Name (secret — only you see it)', q.leaderName || '', function (v) { q.leaderName = v; q.leaderFace = ''; }))
           : null,
         fieldText('Question', q.text, function (v) { q.text = v; }, true),
         !isR3
           ? h('div', { class: 'opt-grid' }, q.options.map(function (o, i) {
               return h('div', { class: 'opt-in c' + i },
                 h('span', { class: 'b' }, 'ABCD'[i]),
-                h('input', { type: 'text', value: o.label, oninput: function (e) { o.label = e.target.value; markDirty(); } }));
+                h('input', { type: 'text', value: o.label, oninput: function (e) { o.label = e.target.value; markDirty(); } }),
+                rn === 4 ? h('label', { class: 'sub', style: 'display:flex;gap:4px;align-items:center;white-space:nowrap' },
+                  h('input', { type: 'radio', name: 'correct_' + q.id, checked: q.correctId === o.id, onchange: function () { q.correctId = o.id; markDirty(); render(); } }), q.correctId === o.id ? '✅ Tama' : 'Tama?') : null);
             }))
           : h('p', { class: 'sub' }, '4 random player names from the room will appear here.'));
     });
@@ -514,8 +722,8 @@
       else R.questions.push({
         id: id,
         leaderName: rn === 2 ? 'Roland' : undefined,
-        leaderFace: rn === 2 ? 'roland' : undefined,
-        leaderRole: rn === 2 ? 'Church Pastor' : undefined,
+        leaderFace: rn === 2 ? '' : undefined,
+        correctId: rn === 4 ? 'a' : undefined,
         text: rn === 2 ? 'New question about Roland…' : 'New question…',
         options: [
           { id: 'a', label: 'Option A' },
@@ -556,14 +764,16 @@
       ['test', '🧪 Test'],
       ['r1', '1️⃣ Round 1 (' + content.rounds[1].questions.length + ')'],
       ['r2', '2️⃣ Leaders (' + content.rounds[2].questions.length + ')'],
-      ['r3', '3️⃣ Round 3 (' + content.rounds[3].questions.length + ')']
+      ['r3', '3️⃣ Round 3 (' + content.rounds[3].questions.length + ')'],
+      ['r4', '⚡ Tiebreaker (' + content.rounds[4].questions.length + ')']
     ];
     var body;
-    if (tab === 'live') body = viewLiveMonitor();
+    if (tab === 'live') { lastLiveSig = liveSig(); body = viewLiveMonitor(); }
     else if (tab === 'settings') body = viewSettings();
     else if (tab === 'test') body = viewTestEditor();
     else if (tab === 'r1') body = viewRoundEditor(1);
     else if (tab === 'r2') body = viewRoundEditor(2);
+    else if (tab === 'r4') body = viewRoundEditor(4);
     else body = viewRoundEditor(3);
 
     app.replaceChildren(

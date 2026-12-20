@@ -1,4 +1,7 @@
-# Jesus the Living Bread Church — Christmas Fellowship Game (v3.2)
+# Jesus the Living Bread Church — Christmas Fellowship Game (v3.7.0)
+
+See **CHANGELOG.md** for v3.7.0 (projector redesign, leader-detection hardening, rehearsal checklist, announcements, undo, backup/restore).
+
 
 Live mobile party game for **Jesus the Living Bread Church (CBAP) — Christmas Fellowship (December 20, 2026)**. Runs 100% in the cloud on **Cloudflare Workers + Durable Objects** (Free plan compatible) — no laptop install required!
 
@@ -40,4 +43,4 @@ Live mobile party game for **Jesus the Living Bread Church (CBAP) — Christmas 
 ```bash
 npm test
 ```
-Runs both `test/simulate.mjs` (full 20-player game + hibernation + photo reactions) and `test/regression.mjs` (all 15 bug-fix & QoL regression tests).
+Runs `test/pages.mjs` (page/script contracts), `test/simulate.mjs` (full 20-player game + hibernation + photo reactions), `test/regression.mjs` (regression tests) and `test/stress.mjs` (random-walk stress test). For a longer soak: `npm run test:stress`.

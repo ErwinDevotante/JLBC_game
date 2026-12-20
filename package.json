@@ -1,13 +1,14 @@
 {
   "name": "jtlb-christmas-fellowship",
-  "version": "3.2.0",
+  "version": "3.7.0",
   "private": true,
   "type": "module",
   "description": "Jesus the Living Bread Church Christmas Fellowship live game on Cloudflare Workers + Durable Objects.",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node test/simulate.mjs && node test/regression.mjs"
+    "test": "node test/pages.mjs && node test/simulate.mjs && node test/regression.mjs && node test/v37.mjs && node test/tb_edge.mjs && node test/stress.mjs 8 800",
+    "test:stress": "node test/stress.mjs 40 2000"
   },
   "dependencies": {
     "uqr": "^0.1.3"

@@ -1,5 +1,7 @@
 import { getContent, sanitizeContent } from './content.js';
 import { FACE_IDS } from './avatars.js';
+import { normName, faceForName } from './names.js';
+export { normName, faceForName };
 
 // Christian Christmas Fellowship avatars
 export const EMOJIS = [
@@ -7,7 +9,11 @@ export const EMOJIS = [
   '👼', '🐑', '👑', '🍞', '❤️', '🙌', '✨', '🎵', '🌿', '💛'
 ];
 
-export const personOf = (p) => ({ name: p.name, emoji: p.emoji, face: p.face || '' });
+export const personOf = (p) => ({ pid: p.pid, name: p.name, emoji: p.emoji, face: p.face || '', photo: p.photoRev || 0 });
+
+// Visitor face cut-outs: a small JPEG (oval-masked by CSS on the clients). Hard caps keep DO storage values far below 128 KB.
+const PHOTO_PREFIX = 'data:image/jpeg;base64,';
+const MAX_FACE_B64 = 70000;
 
 export const REACTIONS = ['🙌', '❤️', '😂', '👏', '🔥', '✝️'];
 
@@ -69,11 +75,19 @@ export class PaskoRoomCore {
     this.appear = {};
     this.game = this.newGame();
     this.photoReactsEnabled = true;
+    this.hostPowers = false;           // when false the projector page cannot run host controls (admin page only)
+    this.photoCache = new Map();       // pid -> { rev, b64 } (lazy; source of truth is DO storage 'photo:<pid>')
+    this.reactWin = { t: 0, n: 0 };
 
     // In-memory rate limits
     this.lastReactAt = new Map();      // sid -> ts
     this.lastPhotoAt = new Map();      // sid -> ts
+    this.lastFaceAt = new Map();       // sid -> ts (face photo uploads)
     this.authFails = new Map();        // bucket -> { count, resetAt }
+    this.announce = null;              // { id, text, until } shown on the projector + phones (not persisted)
+    this.undoSlot = null;              // last reversible admin change: score adjust / kick (60s window)
+    this.announceSeq = 0;
+    this.sidIp = new Map();            // socket sid -> client IP bucket (so reconnecting can't dodge the key rate limit)
 
     this.ready = this.ctx.blockConcurrencyWhile(async () => {
       await this.hydrate();
@@ -185,7 +199,7 @@ export class PaskoRoomCore {
 
   newGame() {
     return {
-      phase: 'lobby', // lobby | test | intro | ask | reveal | board | final
+      phase: 'lobby', // lobby | test | intro | leader_pick | ask | reveal | board | awards | final | party
       steps: [],
       stepIndex: -1,
       round: 0,
@@ -196,7 +210,12 @@ export class PaskoRoomCore {
       timerTotal: 0,
       paused: false,
       pausedRemaining: 0,
-      lastPreReveal: null
+      lastPreReveal: null,
+      awards: null,
+      awardIdx: 0,
+      tiebreak: null,      // null = decide from the scores when Round 4 is reached, true/false = forced by the host
+      tbContenders: null,  // pids tied for #1 when the tiebreaker was triggered automatically
+      ansRem: {}           // pid -> ms left when the (latest) answer arrived, for the trivia speed bonus
     };
   }
 
@@ -242,6 +261,7 @@ export class PaskoRoomCore {
       this.emojiSeq = Number(saved.emojiSeq) || 0;
       this.appear = saved.appear || {};
       if (typeof saved.photoReactsEnabled === 'boolean') this.photoReactsEnabled = saved.photoReactsEnabled;
+      if (typeof saved.hostPowers === 'boolean') this.hostPowers = saved.hostPowers;
       this.players = new Map();
       for (const p of saved.players || []) {
         this.players.set(p.pid, {
@@ -249,6 +269,12 @@ export class PaskoRoomCore {
           bestStreak: 0,
           correctCount: 0,
           r2Score: 0,
+          photoRev: 0,
+          rtSum: 0,
+          rtN: 0,
+          lastSecs: 0,
+          changes: 0,
+          reacts: 0,
           ...p,
           connected: false,
           socketId: null
@@ -289,6 +315,7 @@ export class PaskoRoomCore {
       emojiSeq: this.emojiSeq,
       appear: this.appear,
       photoReactsEnabled: this.photoReactsEnabled,
+      hostPowers: this.hostPowers,
       players: [...this.players.values()],
       game: {
         ...this.game,
@@ -357,6 +384,12 @@ export class PaskoRoomCore {
       bestStreak: 0,
       correctCount: 0,
       r2Score: 0,
+      photoRev: 0,
+      rtSum: 0,
+      rtN: 0,
+      lastSecs: 0,
+      changes: 0,
+      reacts: 0,
       connected: false,
       socketId: null
     };
@@ -374,38 +407,79 @@ export class PaskoRoomCore {
     return shuffle(picks);
   }
 
+  // How strongly player `p` matches the spotlight leader of question `q` (lower = stronger, 99 = no match).
+  //   0 locked in this question · 1 owns the leader's reserved face · 2 exact name (titles ignored) · 3 name contains it
+  // Only the strongest tier actually present in the room counts, so "Mercy Grace" can never
+  // take the hot seat while the real Mercy (face or exact name) is in the game.
+  leaderTier(p, q) {
+    if (!p || !q || q.mode !== 'leader') return 99;
+    if (q.leaderPid && p.pid === q.leaderPid) return 0;
+    const lf = String(q.leaderFace || '').toLowerCase();
+    if (lf && p.face && p.face.toLowerCase() === lf) return 1;
+    const ln = normName(q.leaderName);
+    const pn = normName(p.name);
+    if (!ln || !pn) return 99;
+    if (pn === ln) return 2;
+    if ((' ' + pn + ' ').includes(' ' + ln + ' ')) return 3;
+    return 99;
+  }
+
+  bestLeaderTier(q) {
+    let best = 99;
+    for (const p of this.players.values()) {
+      const t = this.leaderTier(p, q);
+      if (t < best) best = t;
+    }
+    return best;
+  }
+
   isPlayerLeaderFor(p, q) {
     if (!p || !q || q.mode !== 'leader') return false;
-    if (q.leaderPid && p.pid === q.leaderPid) return true;
-    if (q.leaderFace && p.face && p.face.toLowerCase() === q.leaderFace.toLowerCase()) return true;
-    const ln = String(q.leaderName || '').trim().toLowerCase();
-    const pn = String(p.name || '').trim().toLowerCase();
-    if (ln && pn && (pn === ln || pn.split(/\s+/).includes(ln))) return true;
-    return false;
+    const t = this.leaderTier(p, q);
+    return t < 99 && t === this.bestLeaderTier(q);
+  }
+
+  leaderCandidates(q) {
+    if (!q || q.mode !== 'leader') return [];
+    const best = this.bestLeaderTier(q);
+    if (best === 99) return [];
+    return [...this.players.values()].filter((p) => this.leaderTier(p, q) === best);
   }
 
   findLeaderPlayer(q) {
-    if (!q || q.mode !== 'leader') return null;
-    const all = [...this.players.values()];
-    const matches = all.filter((p) => this.isPlayerLeaderFor(p, q));
-    if (!matches.length) return null;
-    // Prefer connected + exact face match
-    matches.sort((a, b) => {
-      const aConn = a.connected ? 1 : 0;
-      const bConn = b.connected ? 1 : 0;
-      if (bConn !== aConn) return bConn - aConn;
-      const aFace = q.leaderFace && a.face === q.leaderFace ? 1 : 0;
-      const bFace = q.leaderFace && b.face === q.leaderFace ? 1 : 0;
-      return bFace - aFace;
-    });
-    return matches[0];
+    const c = this.leaderCandidates(q);
+    if (!c.length) return null;
+    return c.find((p) => p.connected) || c[0];
+  }
+
+  // Leaders (from the live content) and the face reserved for each of them.
+  leaderRoster() {
+    const seen = new Map();
+    for (const q of this.liveContent.rounds[2].questions) {
+      const name = q.leaderName;
+      if (!name) continue;
+      const key = normName(name);
+      if (seen.has(key)) continue;
+      const face = FACE_IDS.has(String(q.leaderFace || '').toLowerCase()) ? String(q.leaderFace).toLowerCase() : '';
+      seen.set(key, { name, face, role: q.leaderRole || '' });
+    }
+    return [...seen.values()];
+  }
+
+  // Returns the leader's name if `face` is reserved for a leader and `name` is not that leader.
+  faceReservedAgainst(face, name) {
+    if (!face) return null;
+    for (const r of this.leaderRoster()) {
+      if (r.face === face && normName(name) !== normName(r.name)) return r.name;
+    }
+    return null;
   }
 
   findPreSavedLeaderAnswer(base, leaderName) {
-    const ln = String(leaderName || '').trim().toLowerCase();
+    const ln = normName(leaderName);
     for (const slot of this.leadersData.slots || []) {
-      const sn = String(slot.name || '').trim().toLowerCase();
-      if (sn && ln && (sn === ln || sn.includes(ln)) && slot.answers && slot.answers[base.id]) {
+      const sn = normName(slot.name);
+      if (sn && ln && (sn === ln || (' ' + sn + ' ').includes(' ' + ln + ' ')) && slot.answers && slot.answers[base.id]) {
         return { truthId: slot.answers[base.id], name: slot.name };
       }
     }
@@ -417,13 +491,28 @@ export class PaskoRoomCore {
     for (const r of [1, 2, 3]) {
       steps.push({ kind: 'intro', round: r });
       this.liveContent.rounds[r].questions.forEach((_, i) => steps.push({ kind: 'q', round: r, i }));
-      steps.push({ kind: r === 3 ? 'final' : 'board', round: r });
+      steps.push({ kind: 'board', round: r });
+      if (r === 3) {
+        steps.push({ kind: 'intro', round: 4 });
+        this.liveContent.rounds[4].questions.forEach((_, i) => steps.push({ kind: 'q', round: 4, i }));
+        steps.push({ kind: 'awards', round: 3 }, { kind: 'final', round: 3 }, { kind: 'party', round: 3 });
+      }
     }
     return steps;
   }
 
   shouldSkip(step) {
-    if (step.round === 3 && step.kind !== 'final' && this.players.size < 2) return true;
+    if (step.round === 4) {
+      if (this.game.tiebreak == null) {
+        const tied = this.tiedForFirst();
+        this.game.tiebreak = tied.length >= 2;
+        this.game.tbContenders = tied.length >= 2 ? tied : null;
+      }
+      return !this.game.tiebreak;
+    }
+    if (step.kind === 'final' || step.kind === 'party') return false;
+    if (step.kind === 'awards') return this.computeAwards().length === 0;
+    if (step.round === 3 && this.players.size < 2) return true;
     return false;
   }
 
@@ -433,10 +522,11 @@ export class PaskoRoomCore {
     if (!base) return null;
     const common = { i: step.i, total: R.questions.length, points: R.points, text: base.text };
     if (step.round === 1) return { ...common, mode: 'majority', options: base.options };
+    if (step.round === 4) return { ...common, mode: 'trivia', options: base.options, correctId: base.correctId };
     if (step.round === 2) {
       const defNames = this.liveContent.leaderDefaultNames || [];
       let leaderName = base.leaderName || defNames[step.i % Math.max(1, defNames.length)] || 'Leader';
-      const leaderFace = (base.leaderFace || leaderName.toLowerCase()).toLowerCase();
+      const leaderFace = String(base.leaderFace || faceForName(leaderName) || '').toLowerCase();
       const leaderRole = base.leaderRole || '';
       let truthId = null;
 
@@ -465,8 +555,6 @@ export class PaskoRoomCore {
         leaderPid: null,
         truthId
       };
-      const lp = this.findLeaderPlayer(qObj);
-      if (lp) qObj.leaderPid = lp.pid;
       return qObj;
     }
     const picks = this.drawPlayers(4);
@@ -474,7 +562,7 @@ export class PaskoRoomCore {
     return {
       ...common,
       mode: 'majority',
-      options: picks.map((p) => ({ id: 'p' + p.pid, label: p.name, emoji: p.emoji, face: p.face || '' }))
+      options: picks.map((p) => ({ id: 'p' + p.pid, label: p.name, emoji: p.emoji, face: p.face || '', pid: p.pid, photo: p.photoRev || 0 }))
     };
   }
 
@@ -484,6 +572,7 @@ export class PaskoRoomCore {
     this.game.reveal = null;
     this.game.lastPreReveal = null;
     this.game.answers = new Map();
+    this.game.ansRem = {};
     this.game.deadline = null;
     this.game.cur = null;
     this.game.round = step.round || 0;
@@ -522,8 +611,16 @@ export class PaskoRoomCore {
       case 'board':
         this.game.phase = 'board';
         break;
+      case 'awards':
+        this.game.phase = 'awards';
+        this.game.awards = this.computeAwards();
+        this.game.awardIdx = 0;
+        break;
       case 'final':
         this.game.phase = 'final';
+        break;
+      case 'party':
+        this.game.phase = 'party';
         break;
     }
 
@@ -548,7 +645,7 @@ export class PaskoRoomCore {
   }
 
   async skipRound() {
-    if (['lobby', 'final'].includes(this.game.phase)) return;
+    if (['lobby', 'final', 'party'].includes(this.game.phase)) return;
     await this.clearTimer();
     const curRound = this.game.round;
     for (;;) {
@@ -559,7 +656,7 @@ export class PaskoRoomCore {
         return;
       }
       if (this.shouldSkip(step)) continue;
-      if (step.kind === 'final' || (step.kind === 'intro' && step.round > curRound)) {
+      if (step.kind === 'awards' || step.kind === 'final' || (step.kind === 'intro' && step.round > curRound)) {
         if (await this.enter(step)) return;
       }
     }
@@ -596,6 +693,8 @@ export class PaskoRoomCore {
     let winners;
     if (q.mode === 'leader') {
       winners = [q.truthId];
+    } else if (q.mode === 'trivia') {
+      winners = [q.correctId];
     } else {
       const max = Math.max(0, ...Object.values(counts));
       winners = max > 0 ? q.options.filter((o) => counts[o.id] === max).map((o) => o.id) : [];
@@ -628,6 +727,21 @@ export class PaskoRoomCore {
       }
       const oid = this.game.answers.get(p.pid);
       if (oid !== undefined) totalAnswers++;
+      if (q.mode === 'trivia') {
+        // Sudden death: +points for a correct answer plus up to +50 for speed. In an automatic tiebreaker only the tied contenders score.
+        const eligible = !this.game.tbContenders || this.game.tbContenders.includes(p.pid);
+        if (eligible && oid !== undefined && winners.includes(oid)) {
+          const total = Math.max(1, this.game.timerTotal || 1);
+          const rem = Math.min(total, Math.max(0, Number(this.game.ansRem && this.game.ansRem[p.pid]) || 0));
+          const bonus = Math.round((50 * rem) / total);
+          deltas[p.pid] = q.points + bonus;
+          if (bonus) bonuses[p.pid] = bonus;
+          p.score += q.points + bonus;
+          p.roundGain += q.points + bonus;
+          awarded++;
+        }
+        continue;
+      }
       if (oid !== undefined && winners.includes(oid)) {
         p.streak = (p.streak || 0) + 1;
         p.bestStreak = Math.max(p.bestStreak || 0, p.streak);
@@ -661,7 +775,12 @@ export class PaskoRoomCore {
       (p) => p.connected && !(cur && cur.mode === 'leader' && this.isPlayerLeaderFor(p, cur))
     );
     if (connected.length && connected.every((p) => this.game.answers.has(p.pid))) {
-      const target = Date.now() + this.S.allAnsweredGraceMs;
+      // If some joined players are offline right now (phone blip), give them a real chance to come back and answer.
+      const offline = [...this.players.values()].filter(
+        (p) => !p.connected && !(cur && cur.mode === 'leader' && this.isPlayerLeaderFor(p, cur))
+      ).length;
+      const grace = offline > 0 ? Math.max(this.S.allAnsweredGraceMs, 8000) : this.S.allAnsweredGraceMs;
+      const target = Date.now() + grace;
       if (this.game.deadline - target > 300) {
         await this.setDeadline(target);
         return true;
@@ -717,11 +836,46 @@ export class PaskoRoomCore {
     return true;
   }
 
+  // ---- visitor face photos (camera-first join)
+  cleanFacePhoto(dataUrl) {
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith(PHOTO_PREFIX)) return null;
+    const b64 = dataUrl.slice(PHOTO_PREFIX.length);
+    if (b64.length < 200 || b64.length > MAX_FACE_B64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return null;
+    try {
+      const head = atob(b64.slice(0, 8));
+      if (head.charCodeAt(0) !== 0xff || head.charCodeAt(1) !== 0xd8 || head.charCodeAt(2) !== 0xff) return null;
+    } catch { return null; }
+    return b64;
+  }
+
+  async setPlayerPhoto(p, dataUrl) {
+    const b64 = this.cleanFacePhoto(dataUrl);
+    if (!b64) return false;
+    p.photoRev = (Number(p.photoRev) || 0) + 1;
+    await this.ctx.storage.put('photo:' + p.pid, b64);
+    this.photoCache.set(p.pid, { rev: p.photoRev, b64 });
+    return true;
+  }
+
+  async getPhotoB64(pid) {
+    const hit = this.photoCache.get(pid);
+    if (hit) return hit.b64;
+    const v = await this.ctx.storage.get('photo:' + pid);
+    if (typeof v !== 'string') return null;
+    if (this.photoCache.size > 120) this.photoCache.clear();
+    this.photoCache.set(pid, { rev: 0, b64: v });
+    return v;
+  }
+
   async adjustScore(pid, delta) {
     const p = this.players.get(String(pid));
     const d = Number(delta);
-    if (!p || !Number.isFinite(d) || d === 0) return false;
-    p.score = Math.max(0, Math.round(p.score + d));
+    // Bounded so a typo / crafted request can never push a score to Infinity (JSON turns that into null).
+    if (!p || !Number.isFinite(d) || d === 0 || Math.abs(d) > 100000) return false;
+    const prev = p.score;
+    p.score = Math.min(1000000, Math.max(0, Math.round(p.score + d)));
+    if (p.score === prev) return true;
+    this.undoSlot = { kind: 'score', label: `${p.name}: score ${prev} ↩`, pid: p.pid, prev, until: Date.now() + 60000 };
     await this.persist();
     this.broadcast();
     return true;
@@ -730,6 +884,14 @@ export class PaskoRoomCore {
   async kickPlayer(pid) {
     const p = this.players.get(String(pid));
     if (!p) return false;
+    this.undoSlot = {
+      kind: 'kick',
+      label: `Kicked ${p.name}`,
+      player: structuredClone(p),
+      answer: this.game.answers.get(p.pid) || null,
+      qKey: this.qKey(),
+      until: Date.now() + 60000
+    };
     this.players.delete(p.pid);
     this.game.answers.delete(p.pid);
     for (const other of this.ctx.getWebSockets()) {
@@ -743,6 +905,239 @@ export class PaskoRoomCore {
     await this.persist();
     this.broadcast();
     return true;
+  }
+
+  qKey() {
+    const c = this.game.cur;
+    return `${this.game.phase}|${this.game.round}|${c ? c.i : ''}`;
+  }
+
+  async undoLast() {
+    const u = this.undoSlot;
+    if (!u || u.until < Date.now()) { this.undoSlot = null; return { ok: false, error: 'Nothing to undo (60 second window).' }; }
+    if (u.kind === 'score') {
+      const p = this.players.get(u.pid);
+      if (!p) return { ok: false, error: 'That player is gone.' };
+      p.score = u.prev;
+    } else if (u.kind === 'kick') {
+      const pl = u.player;
+      if (this.players.has(pl.pid)) return { ok: false, error: 'Already restored.' };
+      const clash = [...this.players.values()].find((x) => x.name.toLowerCase() === pl.name.toLowerCase());
+      if (clash) return { ok: false, error: `Someone named “${pl.name}” joined since. Remove them first.` };
+      const restored = { ...pl, connected: false, socketId: null };
+      if (restored.face && this.faceTakenBy(restored.face, null)) restored.face = '';
+      this.players.set(restored.pid, restored);
+      if (u.answer && u.qKey === this.qKey() && ['ask', 'test'].includes(this.game.phase)) this.game.answers.set(restored.pid, u.answer);
+    }
+    this.undoSlot = null;
+    await this.persist();
+    this.broadcast();
+    return { ok: true };
+  }
+
+  // ---- announcements (projector + phones)
+  async setAnnounce(text, seconds = 15) {
+    const t = String(text == null ? '' : text)
+      .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff<>]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+    if (!t) return false;
+    const sec = Math.min(120, Math.max(3, Math.round(Number(seconds) || 15)));
+    this.announce = { id: ++this.announceSeq, text: t, until: Date.now() + sec * 1000 };
+    this.broadcast();
+    return true;
+  }
+
+  clearAnnounce() {
+    this.announce = null;
+    this.broadcast();
+  }
+
+  async callMissingLeaders() {
+    const missing = this.leaderStatus().filter((r) => !r.online).map((r) => r.name);
+    if (!missing.length) return { ok: false, error: 'All leaders are already online. 🎉' };
+    const list = missing.length === 1 ? missing[0] : missing.slice(0, -1).join(', ') + ' & ' + missing[missing.length - 1];
+    await this.setAnnounce(`📣 ${list}: please join the game on your phone now!`, 30);
+    return { ok: true, names: missing };
+  }
+
+  // Per-leader status, computed with exactly the same matching the game uses.
+  leaderStatus() {
+    return this.leaderRoster().map((r) => {
+      const q = { mode: 'leader', leaderName: r.name, leaderFace: r.face };
+      const cands = this.leaderCandidates(q);
+      const m = cands.find((p) => p.connected) || cands[0] || null;
+      const ln = normName(r.name);
+      const bs = this.leadersData.slots.find((sl) => {
+        const sn = normName(sl.name);
+        return sn && ln && (sn === ln || (' ' + sn + ' ').includes(' ' + ln + ' ')) && Object.keys(sl.answers || {}).length > 0;
+      });
+      return { name: r.name, face: r.face, role: r.role, joined: !!m, online: !!(m && m.connected), playerName: m ? m.name : '', backup: !!bs, backupSlot: bs ? bs.slot : 0 };
+    });
+  }
+
+  async clearBackups(slot) {
+    if (slot == null) this.leadersData = this.defaultLeaders();
+    else {
+      const i = Number(slot) - 1;
+      if (!Number.isInteger(i) || i < 0 || i >= this.leadersData.slots.length) return false;
+      this.leadersData.slots[i] = { slot: i + 1, name: '', answers: {} };
+    }
+    await this.saveLeaders();
+    this.broadcast();
+    return true;
+  }
+
+  // ---- full backup / restore
+  async exportAll() {
+    const photos = {};
+    for (const p of this.players.values()) {
+      if (p.photoRev) { const b = await this.getPhotoB64(p.pid); if (b) photos[p.pid] = b; }
+    }
+    return {
+      app: 'jlbc-fellowship',
+      version: 2,
+      exportedAt: Date.now(),
+      content: this.content,
+      activeContent: this.activeContent,
+      leaders: this.leadersData,
+      state: {
+        pidSeq: this.pidSeq,
+        emojiSeq: this.emojiSeq,
+        appear: this.appear,
+        photoReactsEnabled: this.photoReactsEnabled,
+        hostPowers: this.hostPowers,
+        players: [...this.players.values()].map((p) => ({ ...p, connected: false, socketId: null })),
+        game: { ...this.game, answers: [...this.game.answers.entries()] }
+      },
+      photos
+    };
+  }
+
+  async importAll(d) {
+    if (!d || d.app !== 'jlbc-fellowship' || !d.state || !Array.isArray(d.state.players)) {
+      return { ok: false, error: 'This is not a game backup file.' };
+    }
+    if (d.state.players.length > 300) return { ok: false, error: 'Backup has too many players.' };
+    const PH = new Set(['lobby', 'test', 'intro', 'leader_pick', 'ask', 'reveal', 'board', 'awards', 'final', 'party']);
+    const content = sanitizeContent(d.content, this.defaultContent);
+    const gamePhase = d.state.game && PH.has(d.state.game.phase) ? d.state.game.phase : 'lobby';
+    const activeContent = gamePhase !== 'lobby' ? sanitizeContent(d.activeContent || d.content, this.defaultContent) : null;
+
+    this.content = content;
+    this.activeContent = activeContent;
+    await this.saveContent();
+    if (activeContent) await this.ctx.storage.put('activeContent', activeContent);
+    else await this.ctx.storage.delete('activeContent');
+
+    // players
+    const players = new Map();
+    const names = new Set();
+    const faces = new Set();
+    let maxPid = 0;
+    for (const raw of d.state.players) {
+      if (!raw || typeof raw !== 'object') continue;
+      const pid = String(raw.pid || '').replace(/[^0-9]/g, '');
+      const name = this.cleanName(typeof raw.name === 'string' ? raw.name : '');
+      if (!pid || !name || players.has(pid) || names.has(name.toLowerCase())) continue;
+      const face = typeof raw.face === 'string' && FACE_IDS.has(raw.face) && !faces.has(raw.face) ? raw.face : '';
+      if (face) faces.add(face);
+      names.add(name.toLowerCase());
+      maxPid = Math.max(maxPid, Number(pid));
+      const num = (v, max = 1000000) => (Number.isFinite(Number(v)) ? Math.min(max, Math.max(0, Math.round(Number(v)))) : 0);
+      players.set(pid, {
+        pid,
+        token: typeof raw.token === 'string' && /^[0-9a-f]{8,64}$/.test(raw.token) ? raw.token : randomHex(12),
+        name,
+        emoji: EMOJIS.includes(raw.emoji) ? raw.emoji : EMOJIS[0],
+        face,
+        score: num(raw.score),
+        roundGain: num(raw.roundGain),
+        streak: num(raw.streak, 1000),
+        bestStreak: num(raw.bestStreak, 1000),
+        correctCount: num(raw.correctCount, 1000),
+        r2Score: num(raw.r2Score),
+        photoRev: 0,
+        rtSum: num(raw.rtSum, 100000000),
+        rtN: num(raw.rtN, 1000),
+        lastSecs: num(raw.lastSecs, 1000),
+        changes: num(raw.changes, 1000),
+        reacts: num(raw.reacts, 10000),
+        connected: false,
+        socketId: null
+      });
+    }
+    // face photos (validated again: a backup file is untrusted input)
+    this.photoCache.clear();
+    const ph = d.photos && typeof d.photos === 'object' ? d.photos : {};
+    for (const [pid, p] of players) {
+      const b64 = typeof ph[pid] === 'string' ? this.cleanFacePhoto(PHOTO_PREFIX + ph[pid]) : null;
+      if (b64) {
+        p.photoRev = Math.floor(Date.now() / 1000); // new revision so edge/browser caches of an older pid are never reused
+        await this.ctx.storage.put('photo:' + pid, b64);
+        this.photoCache.set(pid, { rev: p.photoRev, b64 });
+      }
+    }
+    this.players = players;
+    this.pidSeq = Math.max(Number(d.state.pidSeq) || 0, maxPid);
+    this.emojiSeq = Number(d.state.emojiSeq) || 0;
+    this.appear = d.state.appear && typeof d.state.appear === 'object' ? d.state.appear : {};
+    if (typeof d.state.photoReactsEnabled === 'boolean') this.photoReactsEnabled = d.state.photoReactsEnabled;
+    if (typeof d.state.hostPowers === 'boolean') this.hostPowers = d.state.hostPowers;
+
+    // game
+    await this.clearTimer();
+    const g = d.state.game && typeof d.state.game === 'object' ? d.state.game : {};
+    const steps = Array.isArray(g.steps) ? g.steps.filter((x) => x && typeof x.kind === 'string').slice(0, 200) : [];
+    this.game = {
+      ...this.newGame(),
+      phase: steps.length ? gamePhase : 'lobby',
+      steps,
+      stepIndex: Math.min(steps.length - 1, Number.isInteger(g.stepIndex) ? g.stepIndex : -1),
+      round: [0, 1, 2, 3, 4].includes(g.round) ? g.round : 0,
+      cur: g.cur && typeof g.cur === 'object' && Array.isArray(g.cur.options) ? g.cur : null,
+      answers: new Map((Array.isArray(g.answers) ? g.answers : []).filter((a) => Array.isArray(a) && players.has(String(a[0]))).map((a) => [String(a[0]), a[1]])),
+      reveal: g.reveal && typeof g.reveal === 'object' ? g.reveal : null,
+      timerTotal: Number.isFinite(g.timerTotal) ? g.timerTotal : 0,
+      paused: !!g.paused,
+      awards: Array.isArray(g.awards) ? g.awards.slice(0, 12).filter((a) => a && typeof a.title === 'string' && Array.isArray(a.people)).map((a) => ({ icon: String(a.icon || '🏆').slice(0, 8), title: String(a.title).slice(0, 60), tag: String(a.tag || '').slice(0, 60), detail: String(a.detail || '').slice(0, 80), winners: (Array.isArray(a.winners) ? a.winners : []).slice(0, 3).map((x) => String(x).slice(0, 40)), people: a.people.slice(0, 3).map((x) => ({ pid: String((x && x.pid) || ''), name: String((x && x.name) || '').slice(0, 24), emoji: String((x && x.emoji) || ''), face: FACE_IDS.has(x && x.face) ? x.face : '', photo: Number(x && x.photo) || 0 })), pids: (Array.isArray(a.pids) ? a.pids : []).slice(0, 3).map(String) })) : null,
+      awardIdx: Number.isInteger(g.awardIdx) && g.awardIdx >= 0 ? Math.min(g.awardIdx, 12) : 0
+    };
+    if (['ask', 'leader_pick', 'reveal'].includes(this.game.phase) && !this.game.cur) this.game.phase = 'board';
+    if (this.game.phase === 'reveal' && !this.game.reveal) this.game.phase = 'board';
+    if (this.game.phase === 'awards' && !(this.game.awards && this.game.awards.length)) this.game.phase = 'final';
+    if (this.game.phase === 'ask' && !this.game.paused) {
+      this.game.timerTotal = this.S.questionSeconds * 1000;
+      await this.setDeadline(Date.now() + this.game.timerTotal);   // restart the clock fairly after a restore
+    } else if (this.game.phase !== 'ask') {
+      this.game.paused = false;
+    } else {
+      this.game.pausedRemaining = Number.isFinite(g.pausedRemaining) ? g.pausedRemaining : this.S.questionSeconds * 1000;
+    }
+    // leaders
+    const base = this.defaultLeaders();
+    if (d.leaders && Array.isArray(d.leaders.slots)) {
+      d.leaders.slots.forEach((sl) => {
+        const i = Number(sl && sl.slot) - 1;
+        if (i >= 0 && i < base.slots.length) base.slots[i] = { slot: i + 1, name: this.cleanLeaderName(sl.name), answers: this.validAnswers(sl.answers, this.content.rounds[2].questions) };
+      });
+    }
+    this.leadersData = base;
+    await this.saveLeaders();
+    this.undoSlot = null;
+    await this.persist();
+
+    // sockets: players that still exist stay attached; others are sent back to the join screen
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = this.getAttachment(ws);
+      if (att.role !== 'player' || !att.pid) continue;
+      const p = this.players.get(att.pid);
+      if (p) { p.connected = true; p.socketId = att.sid; }
+      else { this.setAttachment(ws, { sid: att.sid, role: 'anon', pid: null }); this.sendTo(ws, { ev: 'kicked' }); }
+    }
+    this.broadcast();
+    return { ok: true, players: this.players.size, phase: this.game.phase };
   }
 
   async applyLiveContentUpdate() {
@@ -764,7 +1159,7 @@ export class PaskoRoomCore {
       if (this.game.phase === 'test') {
         cur.text = this.activeContent.test.text;
         cur.options = this.activeContent.test.options;
-      } else if ([1, 2, 3].includes(this.game.round)) {
+      } else if ([1, 2, 3, 4].includes(this.game.round)) {
         const R = this.activeContent.rounds[this.game.round];
         const base = R && R.questions[cur.i];
         if (R && base) {
@@ -772,13 +1167,12 @@ export class PaskoRoomCore {
           cur.points = R.points;
           if (this.game.round === 2) {
             const lname = base.leaderName || cur.leaderName || 'Leader';
+            if (cur.leaderName !== lname) cur.leaderPid = null;
             cur.leaderName = lname;
-            cur.leaderFace = (base.leaderFace || lname.toLowerCase()).toLowerCase();
+            cur.leaderFace = String(base.leaderFace || faceForName(lname) || '').toLowerCase();
             cur.leaderRole = base.leaderRole || '';
             cur.text = base.text.split('{LEADER}').join(lname).split('{VIP}').join(lname);
             cur.options = base.options;
-            const lp = this.findLeaderPlayer(cur);
-            cur.leaderPid = lp ? lp.pid : null;
           } else if (this.game.round === 1) {
             cur.text = base.text;
             cur.options = base.options;
@@ -809,6 +1203,8 @@ export class PaskoRoomCore {
   async resetGame() {
     await this.clearTimer();
     this.game = this.newGame();
+    this.announce = null;
+    this.undoSlot = null;
     this.appear = {};
     this.activeContent = null;
     if (typeof this.ctx.storage.delete === 'function') {
@@ -824,6 +1220,7 @@ export class PaskoRoomCore {
       p.bestStreak = 0;
       p.correctCount = 0;
       p.r2Score = 0;
+      p.rtSum = 0; p.rtN = 0; p.lastSecs = 0; p.changes = 0; p.reacts = 0;
     });
     await this.persist();
     this.broadcast();
@@ -846,11 +1243,29 @@ export class PaskoRoomCore {
       case 'ask':
         await this.closeQuestion();
         break;
+      case 'awards': {
+        const n = (this.game.awards || []).length;
+        if (this.game.awardIdx < n - 1) {
+          this.game.awardIdx++;
+          await this.persist();
+          this.broadcast();
+        } else {
+          await this.advance();
+        }
+        break;
+      }
+      case 'reveal':
+        if (this.game.round === 4 && this.game.tbContenders) {
+          const r = this.tbRank();
+          if (r.length >= 2 && r[0].score > r[1].score) { await this.endTiebreak(); break; } // a single #1 emerged: sudden death over
+        }
+        await this.advance();
+        break;
       case 'test':
       case 'intro':
       case 'leader_pick':
-      case 'reveal':
       case 'board':
+      case 'final':
         await this.advance();
         break;
       default:
@@ -858,29 +1273,70 @@ export class PaskoRoomCore {
     }
   }
 
+  tiedForFirst() {
+    const all = [...this.players.values()];
+    if (all.length < 2) return [];
+    const top = Math.max(...all.map((p) => p.score));
+    return all.filter((p) => p.score === top).map((p) => p.pid);
+  }
+
+  tbRank() {
+    // contenders ordered by score (only they decide the crown when the tiebreaker was automatic)
+    const ids = this.game.tbContenders || [];
+    return ids.map((id) => this.players.get(id)).filter(Boolean).sort((a, b) => b.score - a.score);
+  }
+
+  async endTiebreak() {
+    this.game.tiebreak = false;
+    this.game.tbContenders = null;
+    const ai = this.game.steps.findIndex((s) => s.kind === 'awards');
+    if (ai < 0) { await this.enter({ kind: 'final', round: 3 }); return; }
+    this.game.stepIndex = ai - 1;
+    await this.advance();
+  }
+
+  async launchTiebreak() {
+    if (!['board', 'awards', 'final', 'party'].includes(this.game.phase)) return false;
+    if (!this.liveContent.rounds[4] || !this.liveContent.rounds[4].questions.length) return false;
+    if (!this.game.steps.length) return false;
+    await this.clearTimer();
+    const tied = this.tiedForFirst();
+    this.game.tiebreak = true;
+    this.game.tbContenders = tied.length >= 2 ? tied : null;
+    const ii = this.game.steps.findIndex((s) => s.kind === 'intro' && s.round === 4);
+    if (ii < 0) return false;
+    this.game.stepIndex = ii;
+    return this.enter(this.game.steps[ii]);
+  }
+
   computeAwards() {
     const all = [...this.players.values()];
     if (!all.length) return [];
     const awards = [];
+    // one person can win at most 2 awards, so the ceremony spreads the spotlight
+    const wins = (p) => [...awards].filter((a) => a.pids.includes(p.pid)).length;
+    // pick: best value among eligible players; ties share the award (max 2 winners)
+    const pick = (icon, title, detail, key, min, lowest = false, tag = '') => {
+      const el = all.filter((p) => Number.isFinite(key(p)) && key(p) >= min.floor && wins(p) < 2);
+      if (!el.length) return;
+      const best = lowest ? Math.min(...el.map(key)) : Math.max(...el.map(key));
+      const w = el.filter((p) => key(p) === best).slice(0, 2);
+      awards.push({
+        icon, title, tag, detail: detail(best, w),
+        winners: w.map((p) => `${p.emoji} ${p.name}`), people: w.map(personOf), pids: w.map((p) => p.pid)
+      });
+    };
+    const avgSec = (p) => (p.rtN >= 3 ? Math.round((p.rtSum / p.rtN) / 100) / 10 : NaN);
 
-    const bestStreakVal = Math.max(0, ...all.map((p) => p.bestStreak || 0));
-    if (bestStreakVal >= 2) {
-      const names = all.filter((p) => (p.bestStreak || 0) === bestStreakVal).slice(0, 2).map((p) => p);
-      awards.push({ icon: '🔥', title: 'On Fire', detail: `${bestStreakVal}x streak`, winners: names.map((p) => `${p.emoji} ${p.name}`), people: names.map(personOf) });
-    }
-
-    const bestR2 = Math.max(0, ...all.map((p) => p.r2Score || 0));
-    if (bestR2 > 0) {
-      const names = all.filter((p) => (p.r2Score || 0) === bestR2).slice(0, 2).map((p) => p);
-      awards.push({ icon: '🎯', title: 'Leader Mind Reader', detail: `${bestR2} ⭐ in Round 2`, winners: names.map((p) => `${p.emoji} ${p.name}`), people: names.map(personOf) });
-    }
-
-    const bestCorrect = Math.max(0, ...all.map((p) => p.correctCount || 0));
-    if (bestCorrect >= 3) {
-      const names = all.filter((p) => (p.correctCount || 0) === bestCorrect).slice(0, 2).map((p) => p);
-      awards.push({ icon: '⭐', title: 'Crowd Favorite', detail: `${bestCorrect} matches`, winners: names.map((p) => `${p.emoji} ${p.name}`), people: names.map(personOf) });
-    }
-
+    // ---- funny awards first (they open the ceremony), serious ones close it
+    pick('🐢', 'Pinakamatagal Mag-isip', (v) => `${v}s average bago sumagot`, avgSec, { floor: 0 }, false, 'Take your time lang po!');
+    pick('⚡', 'Pinakamabilis Sumagot', (v) => `${v}s average — flash!`, avgSec, { floor: 0 }, true, 'Speed demon!');
+    pick('⏰', 'Last-Second Hero', (v) => `${v}x sumagot sa huling segundo`, (p) => p.lastSecs || 0, { floor: 2 }, false, 'Thrill seeker!');
+    pick('🔄', 'Pabago-bago ng Isip', (v) => `${v}x nagpalit ng sagot`, (p) => p.changes || 0, { floor: 2 }, false, 'Sigurado ka na ba?');
+    pick('🎉', 'Hari/Reyna ng Reactions', (v) => `${v} reactions na naipadala`, (p) => p.reacts || 0, { floor: 4 }, false, 'Hindi napigilan ang kamay!');
+    pick('🔥', 'On Fire', (v) => `${v}x streak`, (p) => p.bestStreak || 0, { floor: 2 }, false, 'Walang tigil!');
+    pick('🎯', 'Leader Mind Reader', (v) => `${v} ⭐ sa Hot Seat`, (p) => p.r2Score || 0, { floor: 1 }, false, 'Kilalang-kilala sila!');
+    pick('⭐', 'Crowd Favorite', (v) => `${v} matches`, (p) => p.correctCount || 0, { floor: 3 }, false, 'Kasama sa majority!');
     return awards;
   }
 
@@ -891,6 +1347,7 @@ export class PaskoRoomCore {
       name: p.name,
       emoji: p.emoji,
       face: p.face || '',
+      photo: p.photoRev || 0,
       score: p.score,
       gain: p.roundGain,
       streak: p.streak || 0,
@@ -900,7 +1357,6 @@ export class PaskoRoomCore {
     }));
     const cur = this.game.cur;
     const meta = this.liveContent.rounds[this.game.round] || null;
-    const leadersReady = this.readyLeaders();
     return {
       branding: this.liveContent.branding,
       phase: this.game.phase,
@@ -921,21 +1377,24 @@ export class PaskoRoomCore {
             points: cur.points,
             leaderName: cur.leaderName || null,
             leaderFace: cur.leaderFace || '',
-            leaderRole: cur.leaderRole || '',
+            leaderRole: '', // role text is no longer shown anywhere in Round 2
             leaderConnected: cur.mode === 'leader' ? !!(this.findLeaderPlayer(cur) && this.findLeaderPlayer(cur).connected) : false,
             test: !!cur.test
           }
         : null,
       reveal: this.game.phase === 'reveal' ? this.game.reveal : null,
-      awards: this.game.phase === 'final' ? this.computeAwards() : null,
+      awards: ['awards', 'final', 'party'].includes(this.game.phase) ? (this.game.awards || this.computeAwards()) : null,
+      awardIdx: this.game.phase === 'awards' ? this.game.awardIdx || 0 : 0,
+      tb: this.game.round === 4 && ['intro', 'ask', 'reveal'].includes(this.game.phase) ? { contenders: this.game.tbContenders || null } : null,
+      tbReady: ['board', 'awards', 'final', 'party'].includes(this.game.phase),
+      tbRound: this.game.round === 4,
+      hostPowers: this.hostPowers,
       counts: this.game.phase === 'test' && cur ? this.tally(cur.options) : null,
       players: list,
       connectedCount: list.filter((p) => p.connected && !(this.game.phase === 'ask' && cur && cur.mode === 'leader' && this.isPlayerLeaderFor(p, cur))).length,
       answeredCount: list.filter((p) => p.connected && p.answered).length,
-      leaders: {
-        ready: leadersReady.map((v) => v.name),
-        pending: this.leadersData.slots.filter((v) => !this.leaderReady(v)).map((v) => v.name || `Leader ${v.slot}`)
-      },
+      offlineCount: list.filter((p) => !p.connected).length,
+      announce: this.announce && this.announce.until > Date.now() ? { id: this.announce.id, text: this.announce.text, until: this.announce.until } : null,
       photoReactsEnabled: this.photoReactsEnabled,
       defaultKeyWarn: this.isDefaultHostKey,
       maxPlayers: this.S.maxPlayers,
@@ -950,6 +1409,7 @@ export class PaskoRoomCore {
       name: p.name,
       emoji: p.emoji,
       face: p.face || '',
+      photo: p.photoRev || 0,
       score: p.score,
       gain: p.roundGain,
       streak: p.streak || 0,
@@ -963,18 +1423,49 @@ export class PaskoRoomCore {
     try { ws.send(JSON.stringify(payload)); } catch {}
   }
 
+  leaderMaskRe(name) {
+    const toks = String(name || '').split(/\s+/).filter((t) => t.length >= 2).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (!toks.length) return null;
+    return new RegExp('(?:\\b(?:pastor|ptr\\.?|ate|kuya|tita|tito|sis|sister|bro|brother|ms\\.?|mr\\.?|mrs\\.?)\\s+)?\\b(?:' + toks.join('|') + ')\\b', 'gi');
+  }
+
+  // Mystery Hot Seat: nobody except the admin page and the leader's own phone may learn who is answering.
+  maskHotSeat(out, cur) {
+    const re = this.leaderMaskRe(cur.leaderName);
+    const q = { ...out.q, leaderName: null, leaderFace: '', leaderRole: '', leaderConnected: false };
+    if (re) q.text = String(q.text).replace(re, '???');
+    out.q = q;
+    out.players = out.players.map((pl) => {
+      const real = this.players.get(pl.pid);
+      return real && this.isPlayerLeaderFor(real, cur) ? { ...pl, answered: true } : pl;
+    });
+    out.mystery = true;
+  }
+
   sendStateTo(ws, base) {
     const att = this.getAttachment(ws);
     const out = { ...base };
-    if (att.role === 'host') {
+    const cur = this.game.cur;
+    const hotSeatLive = !!(cur && cur.mode === 'leader' && ['leader_pick', 'ask'].includes(this.game.phase));
+    const isAdmin = att.role === 'host' && !att.scr;
+    let isLeaderViewer = false;
+    if (isAdmin) {
       out.leaderKey = this.leaderKey;
+      out.leaderStatus = this.leaderStatus();
+      out.leaders = {
+        ready: this.readyLeaders().map((v) => v.name),
+        pending: this.leadersData.slots.filter((v) => !this.leaderReady(v)).map((v) => v.name || `Leader ${v.slot}`)
+      };
+      out.undo = this.undoSlot && this.undoSlot.until > Date.now() ? { kind: this.undoSlot.kind, label: this.undoSlot.label, until: this.undoSlot.until } : null;
     } else if (att.pid) {
       const p = this.players.get(att.pid);
       if (p) {
         out.you = this.youOf(p);
-        out.isSpotlightLeader = !!(this.game.cur && this.game.cur.mode === 'leader' && this.isPlayerLeaderFor(p, this.game.cur));
+        isLeaderViewer = !!(cur && cur.mode === 'leader' && this.isPlayerLeaderFor(p, cur));
+        out.isSpotlightLeader = isLeaderViewer;
       }
     }
+    if (hotSeatLive && !isAdmin && !isLeaderViewer && out.q) this.maskHotSeat(out, cur);
     this.sendTo(ws, { ev: 'state', data: out });
   }
 
@@ -1030,6 +1521,18 @@ export class PaskoRoomCore {
       await this.saveLeaders();
       this.broadcast();
       return jsonResponse({ ok: true, ready: this.leaderReady(this.leadersData.slots[slot - 1], qs) });
+    }
+
+    // ---- Visitor face photo (public, immutable per revision: the URL carries ?r=<rev>)
+    if (url.pathname.startsWith('/api/pface/') && request.method === 'GET') {
+      const pid = url.pathname.slice('/api/pface/'.length);
+      if (!/^[0-9]{1,6}$/.test(pid) || !this.players.has(pid)) return new Response('Not found', { status: 404 });
+      const b64 = await this.getPhotoB64(pid);
+      if (!b64) return new Response('Not found', { status: 404 });
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Response(bytes, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=31536000, immutable' } });
     }
 
     // ---- Admin Live Content Editor API
@@ -1088,7 +1591,10 @@ export class PaskoRoomCore {
       this.clearAuthFail(ipBucket);
       const act = b && b.action;
       if (act === 'next') {
-        this.lastNextAt = 0;
+        // Same double-press protection as the projector's Next button, shared across host + admin devices.
+        if (this.nextCooldownMs > 0 && Date.now() - this.lastNextAt < this.nextCooldownMs) {
+          return jsonResponse({ error: 'Too fast — wait a second.' }, 429);
+        }
         await this.hostNext();
       } else if (act === 'skipRound') {
         await this.skipRound();
@@ -1112,6 +1618,30 @@ export class PaskoRoomCore {
         if (!ok) return jsonResponse({ error: 'Player not found.' }, 404);
       } else if (act === 'reset') {
         await this.resetGame();
+      } else if (act === 'undo') {
+        const r = await this.undoLast();
+        if (!r.ok) return jsonResponse({ error: r.error }, 400);
+      } else if (act === 'announce') {
+        const ok = await this.setAnnounce(b && b.text, b && b.seconds);
+        if (!ok) return jsonResponse({ error: 'Type a message first.' }, 400);
+      } else if (act === 'clearAnnounce') {
+        this.clearAnnounce();
+      } else if (act === 'callLeaders') {
+        const r = await this.callMissingLeaders();
+        if (!r.ok) return jsonResponse({ error: r.error }, 400);
+      } else if (act === 'launchTiebreak') {
+        const ok = await this.launchTiebreak();
+        if (!ok) return jsonResponse({ error: 'Tiebreaker can start after the Round 3 standings.' }, 400);
+      } else if (act === 'endTiebreak') {
+        if (this.game.round !== 4 || !['intro', 'ask', 'reveal'].includes(this.game.phase)) return jsonResponse({ error: 'No tiebreaker is running.' }, 400);
+        await this.endTiebreak();
+      } else if (act === 'hostPowers') {
+        this.hostPowers = !!(b && b.on);
+        await this.persist();
+        this.broadcast();
+      } else if (act === 'clearBackups') {
+        const ok = await this.clearBackups(b && b.slot != null && b.slot !== '' ? b.slot : null);
+        if (!ok) return jsonResponse({ error: 'Invalid leader slot.' }, 400);
       } else {
         return jsonResponse({ error: 'Unknown action' }, 400);
       }
@@ -1124,6 +1654,31 @@ export class PaskoRoomCore {
           leaderName: this.game.cur && this.game.cur.leaderName ? this.game.cur.leaderName : null
         }
       });
+    }
+
+    if (url.pathname === '/api/admin/export' && request.method === 'GET') {
+      if (!this.checkRateLimit(ipBucket)) return jsonResponse({ error: 'Too many wrong attempts. Wait a few minutes.' }, 429);
+      if (!this.keyOk(url.searchParams.get('key'))) {
+        this.recordAuthFail(ipBucket);
+        return jsonResponse({ error: 'Wrong key' }, 401);
+      }
+      this.clearAuthFail(ipBucket);
+      return jsonResponse(await this.exportAll());
+    }
+
+    if (url.pathname === '/api/admin/import' && request.method === 'POST') {
+      if (!this.checkRateLimit(ipBucket)) return jsonResponse({ error: 'Too many wrong attempts. Wait a few minutes.' }, 429);
+      const len = Number(request.headers.get('content-length') || 0);
+      if (len > 14000000) return jsonResponse({ error: 'Backup file is too large.' }, 413);
+      let b;
+      try { b = await request.json(); } catch { return jsonResponse({ error: 'Invalid JSON' }, 400); }
+      if (!this.keyOk(b && b.key)) {
+        this.recordAuthFail(ipBucket);
+        return jsonResponse({ error: 'Wrong key' }, 401);
+      }
+      this.clearAuthFail(ipBucket);
+      const r = await this.importAll(b.data);
+      return jsonResponse(r, r.ok ? 200 : 400);
     }
 
     if (url.pathname === '/api/admin/reset-content' && request.method === 'POST') {
@@ -1152,6 +1707,7 @@ export class PaskoRoomCore {
       const [client, server] = Object.values(pair);
       const sid = crypto.randomUUID();
       this.ctx.acceptWebSocket(server);
+      this.sidIp.set(sid, ipBucket);
       this.setAttachment(server, { sid, role: 'anon', pid: null });
       this.sendStateTo(server, this.publicState());
       return new Response(null, { status: 101, webSocket: client });
@@ -1185,12 +1741,14 @@ export class PaskoRoomCore {
       const att = this.getAttachment(ws);
 
       if (ev === 'join') {
-        const name = this.cleanName(data && data.name);
+        const name = this.cleanName(data && typeof data.name === 'string' ? data.name : '');
         const token = data && typeof data.token === 'string' ? data.token : null;
         const emoji = data && typeof data.emoji === 'string' ? data.emoji : null;
         const face = data && typeof data.face === 'string' && FACE_IDS.has(data.face) ? data.face : '';
         let p = token ? [...this.players.values()].find((x) => x.token === token) : null;
         let reclaimed = false;
+        const photoIn = data && typeof data.photo === 'string' ? data.photo : '';
+        if (photoIn && !this.cleanFacePhoto(photoIn)) return ack({ ok: false, error: 'Hindi tanggap ang picture. Subukan ulit kunan.' });
 
         if (!p) {
           if (!name) return ack({ ok: false, error: 'Type your name first.' });
@@ -1208,13 +1766,21 @@ export class PaskoRoomCore {
             if (face && this.faceTakenBy(face, null)) {
               return ack({ ok: false, code: 'face-taken', error: 'May gumagamit na ng mukha na iyan. Pumili ng iba.' });
             }
+            const reservedFor = this.faceReservedAgainst(face, name);
+            if (reservedFor) {
+              return ack({ ok: false, code: 'face-reserved', error: `Ang mukhang iyan ay para kay ${reservedFor}. Pumili ng iba.` });
+            }
             p = this.createPlayer(name, emoji, face);
           }
         }
         if (emoji && EMOJIS.includes(emoji)) p.emoji = emoji;
         // Mukha: palitan lang kung libre pa. Kung kuha na ng iba, panatilihin ang dati.
-        if (face && !this.faceTakenBy(face, p.pid)) p.face = face;
+        if (face && !this.faceTakenBy(face, p.pid) && !this.faceReservedAgainst(face, p.name)) p.face = face;
         if (data && data.noFace === true) p.face = '';
+        if (photoIn) {
+          await this.setPlayerPhoto(p, photoIn);
+          p.face = ''; // a camera face replaces any member face
+        }
 
         // Notify and detach any previous tab holding this player
         if (p.socketId && p.socketId !== att.sid) {
@@ -1250,6 +1816,22 @@ export class PaskoRoomCore {
         return;
       }
 
+      if (ev === 'setPhoto') {
+        const p = this.players.get(att.pid);
+        if (!p) return ack({ ok: false, error: 'Join first.' });
+        const now = Date.now();
+        if (now - (this.lastFaceAt.get(att.sid) || 0) < 1500) return ack({ ok: false, error: 'Sandali lang…' });
+        this.lastFaceAt.set(att.sid, now);
+        if (this.lastFaceAt.size > 200) this.lastFaceAt.clear();
+        const ok = await this.setPlayerPhoto(p, data && data.photo);
+        if (!ok) return ack({ ok: false, error: 'Hindi tanggap ang picture.' });
+        p.face = '';
+        await this.persist();
+        ack({ ok: true, you: this.youOf(p) });
+        this.broadcast();
+        return;
+      }
+
       if (ev === 'answer') {
         const p = this.players.get(att.pid);
         if (!p) return ack({ ok: false, error: 'Join the lobby first.' });
@@ -1279,6 +1861,20 @@ export class PaskoRoomCore {
         if (this.game.phase === 'ask' && this.game.cur.mode === 'leader' && this.isPlayerLeaderFor(p, this.game.cur)) {
           return ack({ ok: false, error: 'Your secret answer is already locked in!' });
         }
+        if (this.game.phase === 'ask' && !this.game.paused) {
+          const prev = this.game.answers.get(p.pid);
+          const nowMs = Date.now();
+          const startedAt = (this.game.deadline || nowMs) - (this.game.timerTotal || 0);
+          const el = Math.max(0, Math.min(nowMs - startedAt, 120000));
+          if (prev === undefined) {
+            p.rtSum = (Number(p.rtSum) || 0) + el;
+            p.rtN = (Number(p.rtN) || 0) + 1;
+            if (this.game.deadline && this.game.deadline - nowMs <= 1500) p.lastSecs = (Number(p.lastSecs) || 0) + 1;
+          } else if (prev !== id) {
+            p.changes = Math.min(999, (Number(p.changes) || 0) + 1);
+          }
+        }
+        if (this.game.phase === 'ask' && this.game.deadline) this.game.ansRem[p.pid] = Math.max(0, this.game.deadline - Date.now());
         this.game.answers.set(p.pid, id);
         const shortened = await this.maybeShortenTimer();
         await this.persist();
@@ -1295,10 +1891,13 @@ export class PaskoRoomCore {
         const now = Date.now();
         if (now - (this.lastReactAt.get(att.sid) || 0) < 500) return;
         if (this.lastReactAt.size > 200) { for (const [k, t] of this.lastReactAt) if (now - t > 60000) this.lastReactAt.delete(k); }
+        if (now - this.reactWin.t > 1000) this.reactWin = { t: now, n: 0 };
+        if (++this.reactWin.n > 14) return; // projector protection: at most ~14 reactions/second room-wide
         this.lastReactAt.set(att.sid, now);
+        p.reacts = Math.min(9999, (Number(p.reacts) || 0) + 1);
         for (const other of this.ctx.getWebSockets()) {
           if (this.getAttachment(other).role === 'host') {
-            this.sendTo(other, { ev: 'react', data: { emoji, name: p.name, avatar: p.emoji, face: p.face || '' } });
+            this.sendTo(other, { ev: 'react', data: { emoji, name: p.name, avatar: p.emoji, face: p.face || '', pid: p.pid, photo: p.photoRev || 0 } });
           }
         }
         return;
@@ -1318,9 +1917,10 @@ export class PaskoRoomCore {
         }
         if (this.lastPhotoAt.size > 200) { for (const [k, t] of this.lastPhotoAt) if (now - t > 60000) this.lastPhotoAt.delete(k); }
         this.lastPhotoAt.set(att.sid, now);
+        p.reacts = Math.min(9999, (Number(p.reacts) || 0) + 1);
         for (const other of this.ctx.getWebSockets()) {
           if (this.getAttachment(other).role === 'host') {
-            this.sendTo(other, { ev: 'reactPhoto', data: { img, name: p.name, avatar: p.emoji, face: p.face || '' } });
+            this.sendTo(other, { ev: 'reactPhoto', data: { img, name: p.name, avatar: p.emoji, face: p.face || '', pid: p.pid, photo: p.photoRev || 0 } });
           }
         }
         ack({ ok: true });
@@ -1328,19 +1928,24 @@ export class PaskoRoomCore {
       }
 
       if (ev === 'host:hello') {
-        if (!this.checkRateLimit('ws:' + att.sid)) return ack({ ok: false, rateLimited: true });
+        // Bucket by client IP, not by socket: a fresh socket per guess must not reset the counter.
+        const bucket = this.sidIp.get(att.sid) || 'ws:' + att.sid;
+        if (!this.checkRateLimit(bucket)) return ack({ ok: false, rateLimited: true });
         if (!this.keyOk(data && data.key)) {
-          this.recordAuthFail('ws:' + att.sid);
+          this.recordAuthFail(bucket);
           return ack({ ok: false });
         }
-        this.clearAuthFail('ws:' + att.sid);
-        this.setAttachment(ws, { sid: att.sid, role: 'host', pid: null });
-        ack({ ok: true });
+        this.clearAuthFail(bucket);
+        const scr = !!(data && data.as === 'screen');
+        this.setAttachment(ws, { sid: att.sid, role: 'host', pid: null, scr: scr ? 1 : 0 });
+        ack({ ok: true, hostPowers: this.hostPowers });
         this.sendStateTo(ws, this.publicState());
         return;
       }
 
       if (att.role !== 'host') return;
+      // The projector page only gets control powers while the admin has switched 'Host powers' on.
+      if (att.scr && !this.hostPowers) return ack({ ok: false, error: 'Host controls are off. Use the admin page.' });
 
       if (ev === 'host:next') {
         await this.hostNext();
@@ -1378,6 +1983,10 @@ export class PaskoRoomCore {
         }
         await this.persist();
         this.broadcast();
+      } else if (ev === 'host:launchTiebreak') {
+        await this.launchTiebreak();
+      } else if (ev === 'host:endTiebreak') {
+        if (this.game.round === 4 && ['intro', 'ask', 'reveal', 'leader_pick'].includes(this.game.phase)) await this.endTiebreak();
       } else if (ev === 'host:reopen') {
         await this.reopenQuestion();
       } else if (ev === 'host:leaderOverride') {
@@ -1399,6 +2008,7 @@ export class PaskoRoomCore {
     this.lastReactAt.delete(att.sid);
     this.lastPhotoAt.delete(att.sid);
     this.authFails.delete('ws:' + att.sid);
+    this.sidIp.delete(att.sid);
     if (att.role === 'player' && att.pid) {
       const p = this.players.get(att.pid);
       if (p && p.socketId === att.sid) {
