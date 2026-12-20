@@ -1429,12 +1429,18 @@ export class PaskoRoomCore {
     return new RegExp('(?:\\b(?:pastor|ptr\\.?|ate|kuya|tita|tito|sis|sister|bro|brother|ms\\.?|mr\\.?|mrs\\.?)\\s+)?\\b(?:' + toks.join('|') + ')\\b', 'gi');
   }
 
-  // Mystery Hot Seat: nobody except the admin page and the leader's own phone may learn who is answering.
+  // Mystery Hot Seat (during leader_pick only): hide leader identity, question text, and options from the
+  // projector and other players while the spotlight leader answers privately. Full question shows once `ask` starts.
   maskHotSeat(out, cur) {
-    const re = this.leaderMaskRe(cur.leaderName);
-    const q = { ...out.q, leaderName: null, leaderFace: '', leaderRole: '', leaderConnected: false };
-    if (re) q.text = String(q.text).replace(re, '???');
-    out.q = q;
+    out.q = {
+      ...out.q,
+      text: '',
+      options: [],
+      leaderName: null,
+      leaderFace: '',
+      leaderRole: '',
+      leaderConnected: false
+    };
     out.players = out.players.map((pl) => {
       const real = this.players.get(pl.pid);
       return real && this.isPlayerLeaderFor(real, cur) ? { ...pl, answered: true } : pl;
@@ -1446,7 +1452,7 @@ export class PaskoRoomCore {
     const att = this.getAttachment(ws);
     const out = { ...base };
     const cur = this.game.cur;
-    const hotSeatLive = !!(cur && cur.mode === 'leader' && ['leader_pick', 'ask'].includes(this.game.phase));
+    const hotSeatWait = !!(cur && cur.mode === 'leader' && this.game.phase === 'leader_pick');
     const isAdmin = att.role === 'host' && !att.scr;
     let isLeaderViewer = false;
     if (isAdmin) {
@@ -1465,7 +1471,7 @@ export class PaskoRoomCore {
         out.isSpotlightLeader = isLeaderViewer;
       }
     }
-    if (hotSeatLive && !isAdmin && !isLeaderViewer && out.q) this.maskHotSeat(out, cur);
+    if (hotSeatWait && !isAdmin && !isLeaderViewer && out.q) this.maskHotSeat(out, cur);
     this.sendTo(ws, { ev: 'state', data: out });
   }
 

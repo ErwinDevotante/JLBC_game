@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JLBC Christmas Fellowship · Host Screen</title>
-<link rel="icon" type="image/png" href="/favicon.png?v=3.7.0">
-<link rel="stylesheet" href="/style.css?v=3.7.0">
+<link rel="icon" type="image/png" href="/favicon.png?v=3.7.1">
+<link rel="stylesheet" href="/style.css?v=3.7.1">
 </head>
 <body class="host">
 <div id="offlineBar" class="host-offline" hidden style="display:none"><span>⚠️ Connection paused — reconnecting…</span><button type="button" id="retryWsBtn" class="retry-pill">Retry now</button></div>
@@ -15,10 +15,10 @@
 <div id="fx" aria-hidden="true"></div>
 <canvas id="confetti" hidden></canvas>
 <div class="ctl" id="ctl"></div>
-<script src="/ws-client.js?v=3.7.0"></script>
-<script src="/faces.js?v=3.7.0"></script>
-<script src="/common.js?v=3.7.0"></script>
-<script src="/sfx.js?v=3.7.0"></script>
+<script src="/ws-client.js?v=3.7.1"></script>
+<script src="/faces.js?v=3.7.1"></script>
+<script src="/common.js?v=3.7.1"></script>
+<script src="/sfx.js?v=3.7.1"></script>
 <script>
 (function () {
   'use strict';
@@ -208,8 +208,8 @@
       case 'lobby': return 'lobby|' + b.title + '|' + b.subtitle + '|' + (cfg ? cfg.playerUrl : '') + '|' + S.photoReactsEnabled + '|' + S.players.map(function (p) { return p.pid + p.name + p.emoji + (p.face || '') + (p.photo || 0) + p.connected; }).join(',');
       case 'test': return 'test|' + q.text + '|' + q.options.map(function (o) { return o.label; }).join('|') + '|' + S.players.map(function (p) { return p.pid + p.connected + p.answered + (p.testPick || ''); }).join(',') + '|' + JSON.stringify(S.counts);
       case 'intro': return 'intro|' + r.n + '|' + r.title + '|' + r.blurb + '|' + r.points;
-      case 'leader_pick': return 'leader_pick|' + r.n + '|' + q.i + '|' + q.text;
-      case 'ask': return 'ask|' + r.n + '|' + q.i + '|' + q.text + '|' + q.options.map(function (o) { return o.label; }).join('|') + (S.tb && S.tb.contenders ? S.tb.contenders.join() : '');
+      case 'leader_pick': return 'leader_pick|' + r.n + '|' + q.i;
+      case 'ask': return 'ask|' + r.n + '|' + q.i + '|' + q.text + '|' + (q.leaderName || '') + '|' + q.options.map(function (o) { return o.label; }).join('|') + (S.tb && S.tb.contenders ? S.tb.contenders.join() : '');
       case 'reveal': return 'reveal|' + r.n + '|' + q.i + '|' + q.text + '|' + (q.leaderName || '');
       case 'board': return 'board|' + r.n + '|' + S.players.map(function (p) { return p.pid + ':' + p.score + ':' + p.streak + ':' + (p.photo || 0); }).join(',');
       case 'awards': return 'awards|' + (S.awardIdx || 0) + '|' + (S.awards || []).length;
@@ -366,7 +366,7 @@
       h('span', { class: 'offchip', id: 'offHdr', hidden: S.phase === 'ask' && S.offlineCount > 0 ? false : true }, '📵 ' + (S.offlineCount || 0) + ' offline'),
       h('span', { class: 'pts' }, '⭐ ' + S.q.points));
   }
-  // Mystery Hot Seat: the projector never learns who is answering (the server hides it), so this is a generic badge.
+  // Hot Seat badge: generic during leader_pick; shows the spotlight leader once they lock in (ask & reveal).
   function leaderBadge() {
     if (S.q && S.q.mode === 'trivia') {
       var c = S.tb && S.tb.contenders;
@@ -374,21 +374,19 @@
       return h('span', { class: 'rchip leader-chip hot' }, '⚡ SUDDEN DEATH', who.length ? [' · 👑 ', who.slice(0, 4).map(function (p) { return avatar(p, px(3)); })] : null);
     }
     if (!S.q || S.q.mode !== 'leader') return null;
-    if (S.phase === 'reveal' && S.q.leaderName) {
+    if ((S.phase === 'ask' || S.phase === 'reveal') && S.q.leaderName) {
       return h('span', { class: 'rchip leader-chip' }, S.q.leaderFace ? avatar({ face: S.q.leaderFace }, px(3.2)) : '🔥', ' ', S.q.leaderName);
     }
     return h('span', { class: 'rchip leader-chip hot' }, '🔥 HOT SEAT');
   }
 
   function viewLeaderPick() {
-    var q = S.q;
     return h('div', { class: 'stage' },
       header(leaderBadge()),
       h('div', { class: 'leader-spotlight mystery' },
         h('div', { class: 'mystery-flame' }, '🔥'),
-        h('h1', null, 'Hot Seat! May sasagot nang palihim…'),
-        h('div', { class: 'tag' }, 'Sino kaya? Abangan! 👀'),
-        h('div', { class: 'qtext ' + qLenClass(q.text) }, q.text)));
+        h('h1', null, 'Hot Seat! May random leader na sumasagot sa phone…'),
+        h('div', { class: 'tag' }, 'Lalabas ang buong tanong pagkatapos niyang sumagot! 👀')));
   }
 
   function optionCards(rv) {
@@ -679,9 +677,17 @@
       }
     }
     var at = document.getElementById('answeredTxt');
-    if (at) at.textContent = S.answeredCount + ' / ' + S.connectedCount + ' answered';
+    if (at) {
+      var atTxt = S.answeredCount + ' / ' + S.connectedCount + ' answered';
+      if (at.textContent !== atTxt) at.textContent = atTxt;
+    }
     var oh = document.getElementById('offHdr');
-    if (oh) { var oc = S.phase === 'ask' ? (S.offlineCount || 0) : 0; oh.hidden = oc < 1; oh.textContent = '📵 ' + oc + ' offline'; }
+    if (oh) {
+      var oc = S.phase === 'ask' ? (S.offlineCount || 0) : 0;
+      oh.hidden = oc < 1;
+      var ohTxt = '📵 ' + oc + ' offline';
+      if (oh.textContent !== ohTxt) oh.textContent = ohTxt;
+    }
     var foot = document.getElementById('foot');
     if (foot) foot.classList.toggle('low', S.phase === 'ask' && !S.paused && !!S.deadline && nowRem() < 5000);
     renderAnnounce();
@@ -747,16 +753,14 @@
     else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
   }
   document.addEventListener('keydown', function (e) {
-    if (!authed || !S || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
-    if ((e.key === 'f' || e.key === 'F')) { toggleFs(); return; }
-    if ((e.key === 'm' || e.key === 'M')) { SFX.toggle(); renderCtl(true); return; }
+    if (!authed || !S || (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) return;
+    if (e.key === 'f' || e.key === 'F') { toggleFs(); return; }
+    if (e.key === 'm' || e.key === 'M') { SFX.toggle(); renderCtl(true); return; }
     if (!S.hostPowers) return;
     if (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowRight') {
       if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
       e.preventDefault(); socket.emit('host:next');
     } else if (e.key === 'p' || e.key === 'P') socket.emit('host:pause');
-    else if (e.key === 'f' || e.key === 'F') toggleFs();
-    else if (e.key === 'm' || e.key === 'M') { SFX.toggle(); renderCtl(true); }
   });
 
   var idleTimer;
@@ -768,14 +772,19 @@
   ['mousemove', 'keydown', 'touchstart', 'click'].forEach(function (ev) { document.addEventListener(ev, wakeCtl, { passive: true }); });
   wakeCtl();
 
-  var cv = document.getElementById('confetti'), raf = null;
+  var cv = document.getElementById('confetti'), raf = null, confettiResize = null;
   function confetti(on) {
-    if (!on) { cv.hidden = true; if (raf) cancelAnimationFrame(raf); raf = null; return; }
+    if (!on) {
+      cv.hidden = true;
+      if (raf) { cancelAnimationFrame(raf); raf = null; }
+      if (confettiResize) { removeEventListener('resize', confettiResize); confettiResize = null; }
+      return;
+    }
     if (raf || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     cv.hidden = false;
     var ctx = cv.getContext('2d');
-    function size() { cv.width = innerWidth; cv.height = innerHeight; }
-    size(); addEventListener('resize', size);
+    confettiResize = function () { cv.width = innerWidth; cv.height = innerHeight; };
+    confettiResize(); addEventListener('resize', confettiResize);
     var colors = ['#f8be00', '#c82333', '#1e8449', '#52e59a', '#fff7e6'];
     var bits = [];
     for (var i = 0; i < 140; i++) bits.push({ x: Math.random() * cv.width, y: -Math.random() * cv.height, w: 8 + Math.random() * 8, v: 2 + Math.random() * 3, r: Math.random() * 6, s: (Math.random() - 0.5) * 0.2, c: colors[i % colors.length] });

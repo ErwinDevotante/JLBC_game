@@ -1,4 +1,4 @@
-# Jesus the Living Bread Church — Christmas Fellowship Game (v3.7.0)
+# Jesus the Living Bread Church — Christmas Fellowship Game (v3.7.1)
 
 See **CHANGELOG.md** for v3.7.0 (projector redesign, leader-detection hardening, rehearsal checklist, announcements, undo, backup/restore).
 

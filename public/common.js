@@ -179,7 +179,7 @@
       return pimg;
     }
     if (p && p.face && FACE_BY_ID[p.face]) {
-      var src = '/avatars/' + (size <= 80 ? 'thumb/' : '') + p.face + '.png?v=3.7.0';
+      var src = '/avatars/' + (size <= 80 ? 'thumb/' : '') + p.face + '.png?v=3.7.1';
       var img = h('img', { class: 'face', src: src, alt: '', width: size, height: size, draggable: 'false' });
       img.addEventListener('error', function () { if (img.parentNode) img.replaceWith(emo()); });
       return img;

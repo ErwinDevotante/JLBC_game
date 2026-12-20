@@ -1,6 +1,6 @@
 {
   "name": "jtlb-christmas-fellowship",
-  "version": "3.7.0",
+  "version": "3.7.1",
   "private": true,
   "type": "module",
   "description": "Jesus the Living Bread Church Christmas Fellowship live game on Cloudflare Workers + Durable Objects.",

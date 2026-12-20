@@ -5,17 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5c1018">
 <title>JLBC Christmas Fellowship</title>
-<link rel="icon" type="image/png" href="/favicon.png?v=3.7.0">
-<link rel="stylesheet" href="/style.css?v=3.7.0">
+<link rel="icon" type="image/png" href="/favicon.png?v=3.7.1">
+<link rel="stylesheet" href="/style.css?v=3.7.1">
 </head>
 <body class="player">
 <div id="banner" class="banner" hidden style="display:none">⚠️ Offline — reconnecting…</div>
 <div id="announce" class="p-announce" role="alert" hidden style="display:none"></div>
 <main id="app" class="wrap"></main>
 <input id="photoIn" type="file" accept="image/*" capture="user" hidden>
-<script src="/ws-client.js?v=3.7.0"></script>
-<script src="/faces.js?v=3.7.0"></script>
-<script src="/common.js?v=3.7.0"></script>
+<script src="/ws-client.js?v=3.7.1"></script>
+<script src="/faces.js?v=3.7.1"></script>
+<script src="/common.js?v=3.7.1"></script>
 <script>
 (function () {
   'use strict';
@@ -328,7 +328,6 @@
     var b = brand();
     var maxLen = (S && S.maxNameLength) || 16;
     var preferEmoji = false;
-    var cameraFailed = false;
     var input = h('input', {
       class: 'input', type: 'text', maxlength: maxLen, autocomplete: 'off', autocapitalize: 'words', autocorrect: 'off',
       spellcheck: 'false', placeholder: 'Pangalan o nickname mo', 'aria-label': 'Your name', value: draftName,
@@ -364,7 +363,6 @@
         onDone: function (err, url) {
           if (err || !url) { refreshFaces(); return; }
           draftPhoto = url; draftFace = ''; emergencyEmoji = false; joinError = '';
-          if (err) cameraFailed = true;
           refreshFaces();
         }
       });
@@ -629,8 +627,8 @@
         h('div', { class: 'qmeta' }, 'ROUND ' + S.round.n + ' · Q' + (q.i + 1) + '/' + q.total),
         h('div', { class: 'big-face mystery-face' }, '🔥'),
         h('h2', null, 'Hot Seat! 🔥'),
-        h('p', { class: 'lead' }, q.text),
-        h('p', { class: 'sub' }, '🤫 May nasa Hot Seat ngayon at palihim siyang sumasagot sa phone niya. Sino kaya?')),
+        h('p', { class: 'lead' }, 'May random leader na sumasagot sa phone niya ngayon…'),
+        h('p', { class: 'sub' }, 'Lalabas ang buong tanong dito pagkatapos niyang sumagot! 👀')),
       reactionBar());
   }
 
@@ -806,7 +804,7 @@
       var im = new Image();
       im.onload = function () { finish(im); };
       im.onerror = function () { finish(null); };
-      im.src = '/avatars/' + face + '.png?v=3.7.0';
+      im.src = '/avatars/' + face + '.png?v=3.7.1';
     } else finish(null);
   }
 

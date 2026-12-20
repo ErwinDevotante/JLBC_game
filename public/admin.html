@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5c1018">
 <title>Live Admin &amp; Editor · JLBC Christian Fellowship</title>
-<link rel="icon" type="image/png" href="/favicon.png?v=3.7.0">
-<link rel="stylesheet" href="/style.css?v=3.7.0">
+<link rel="icon" type="image/png" href="/favicon.png?v=3.7.1">
+<link rel="stylesheet" href="/style.css?v=3.7.1">
 </head>
 <body class="admin">
 <main id="app" class="wrap"></main>
 <div id="savebar" class="savebar" hidden></div>
-<script src="/faces.js?v=3.7.0"></script>
-<script src="/common.js?v=3.7.0"></script>
-<script src="/ws-client.js?v=3.7.0"></script>
+<script src="/faces.js?v=3.7.1"></script>
+<script src="/common.js?v=3.7.1"></script>
+<script src="/ws-client.js?v=3.7.1"></script>
 <script>
 (function () {
   'use strict';
@@ -330,7 +330,7 @@
     if (p === 'ask') return r + (paused ? 'Paused' : 'Answering (' + (S ? S.answeredCount + '/' + S.connectedCount : '…') + ')');
     if (p === 'reveal') return r + 'Reveal (Manual Next)';
     if (p === 'board') return r + 'Standings';
-    if (p === 'awards') return 'Awards Night (' + ((S.awardIdx || 0) + 1) + '/' + ((S.awards || []).length) + ')';
+    if (p === 'awards') return 'Awards Night (' + (S ? ((S.awardIdx || 0) + 1) + '/' + ((S.awards || []).length) : '…') + ')';
     if (p === 'final') return 'Final Podium';
     if (p === 'party') return 'Party Loop 🎉';
     return p;
@@ -549,7 +549,7 @@
   var announceDraft = '';
   var announceSecs = 15;
   function viewAnnounceCard() {
-    var input = h('input', { type: 'text', maxlength: '140', placeholder: 'Message for the big screen + all phones…', value: announceDraft, 'aria-label': 'Announcement text',
+    var input = h('input', { class: 'input sm', type: 'text', maxlength: '140', placeholder: 'Message for the big screen + all phones…', value: announceDraft, 'aria-label': 'Announcement text',
       oninput: function (e) { announceDraft = e.target.value; } });
     var quick = ['🙏 Please be seated — we are starting!', '📱 Scan the QR code to join the game!', '⏳ Waiting for everyone — please answer now!', '🎉 Great job, everyone!'];
     var live = S.announce;
