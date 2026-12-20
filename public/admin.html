@@ -403,10 +403,10 @@
     // 1a. Tiebreaker (Round 4)
     if (S && (S.tbReady || S.tbRound)) {
       blocks.push(h('div', { class: 'card col' },
-        h('div', { class: 'admin-live-info' }, h('b', null, '⚡ Sudden Death Tiebreaker'),
+        h('div', { class: 'admin-live-info' }, h('b', null, '⚡ Lightning Tiebreaker'),
           h('span', { class: 'rchip' }, S.tbRound ? 'Running' : 'Auto-starts if 2+ tie for #1')),
         h('div', { class: 'admin-links' },
-          S.tbReady ? h('button', { class: 'btn sm', type: 'button', onclick: function () { runAction('launchTiebreak', null, 'Launch the Sudden Death tiebreaker now?'); } }, '⚡ Launch Tiebreaker') : null,
+          S.tbReady ? h('button', { class: 'btn sm', type: 'button', onclick: function () { runAction('launchTiebreak', null, 'Launch the Lightning Tiebreaker now?'); } }, '⚡ Launch Tiebreaker') : null,
           S.tbRound ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { runAction('endTiebreak', null, 'End the tiebreaker and show the podium?'); } }, '⏭ End & Show Podium') : null)));
     }
 

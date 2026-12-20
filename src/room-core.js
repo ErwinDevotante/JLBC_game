@@ -1330,7 +1330,7 @@ export class PaskoRoomCore {
 
     // ---- funny awards first (they open the ceremony), serious ones close it
     pick('🐢', 'Pinakamatagal Mag-isip', (v) => `${v}s average bago sumagot`, avgSec, { floor: 0 }, false, 'Take your time lang po!');
-    pick('⚡', 'Pinakamabilis Sumagot', (v) => `${v}s average — flash!`, avgSec, { floor: 0 }, true, 'Speed demon!');
+    pick('⚡', 'Pinakamabilis Sumagot', (v) => `${v}s average — flash!`, avgSec, { floor: 0 }, true, 'Lightning fast!');
     pick('⏰', 'Last-Second Hero', (v) => `${v}x sumagot sa huling segundo`, (p) => p.lastSecs || 0, { floor: 2 }, false, 'Thrill seeker!');
     pick('🔄', 'Pabago-bago ng Isip', (v) => `${v}x nagpalit ng sagot`, (p) => p.changes || 0, { floor: 2 }, false, 'Sigurado ka na ba?');
     pick('🎉', 'Hari/Reyna ng Reactions', (v) => `${v} reactions na naipadala`, (p) => p.reacts || 0, { floor: 4 }, false, 'Hindi napigilan ang kamay!');

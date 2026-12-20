@@ -371,7 +371,7 @@
     if (S.q && S.q.mode === 'trivia') {
       var c = S.tb && S.tb.contenders;
       var who = c ? S.players.filter(function (p) { return c.indexOf(p.pid) !== -1; }) : [];
-      return h('span', { class: 'rchip leader-chip hot' }, '⚡ SUDDEN DEATH', who.length ? [' · 👑 ', who.slice(0, 4).map(function (p) { return avatar(p, px(3)); })] : null);
+      return h('span', { class: 'rchip leader-chip hot' }, '⚡ TIEBREAKER', who.length ? [' · 👑 ', who.slice(0, 4).map(function (p) { return avatar(p, px(3)); })] : null);
     }
     if (!S.q || S.q.mode !== 'leader') return null;
     if ((S.phase === 'ask' || S.phase === 'reveal') && S.q.leaderName) {
@@ -730,7 +730,7 @@
     if (label) kids.push(h('button', { class: 'btn', type: 'button', onclick: function () { socket.emit('host:next'); } }, label));
     if (S.phase === 'ask') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:addTime'); hostToast('⏱️ +10 seconds added!'); } }, '+10s'));
     if (S.phase === 'ask') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { socket.emit('host:pause'); hostToast(S.paused ? '▶️ Timer resumed' : '⏸️ Timer paused'); } }, S.paused ? '▶ Resume' : '⏸ Pause'));
-    if (S.tbReady) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Launch the Sudden Death tiebreaker?')) socket.emit('host:launchTiebreak'); } }, '⚡ Launch Tiebreaker'));
+    if (S.tbReady) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Launch the Lightning Tiebreaker?')) socket.emit('host:launchTiebreak'); } }, '⚡ Launch Tiebreaker'));
     if (S.tbRound) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('End tiebreaker and show the podium?')) socket.emit('host:endTiebreak'); } }, '⏭ End & Show Podium'));
     if (S.phase === 'ask' || S.phase === 'reveal') kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Re-open this question and reset its answers?')) { socket.emit('host:reopen'); hostToast('↺ Question re-opened!'); } } }, '↺ Re-open'));
     if (!['lobby', 'final', 'party'].includes(S.phase)) kids.push(h('button', { class: 'btn ghost', type: 'button', onclick: function () { if (confirm('Skip to the next round?')) { socket.emit('host:skipRound'); hostToast('⏭️ Skipped to next round'); } } }, '⏭ Skip Round'));

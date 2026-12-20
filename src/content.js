@@ -187,9 +187,9 @@ export function getContent(env = {}) {
         ]
       },
 
-      // Round 4: optional Sudden Death tiebreaker (trivia with a fixed correct answer)
+      // Round 4: optional Lightning Tiebreaker (trivia with a fixed correct answer)
       4: {
-        title: 'Sudden Death Trivia ⚡',
+        title: 'Lightning Tiebreaker ⚡',
         sub: 'Tiebreaker',
         blurb: 'Tabla sa #1! Isang tamang sagot lang, at ang pinakamabilis ang mananalo. Tama = +250 ⭐ at hanggang +50 ⭐ speed bonus!',
         points: 250,

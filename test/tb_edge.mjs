@@ -64,6 +64,6 @@ await t('content: bad correctId sanitized; old content without round 4 migrates;
     assert.equal(room.liveContent.rounds[4].questions.length, 5);
   }
   const ex = await room.exportAll();
-  assert.ok(JSON.stringify(ex).includes('Sudden Death'));
+  assert.ok(JSON.stringify(ex).includes('Lightning Tiebreaker'));
 });
 console.log(`✅ tiebreaker edge: ${n}/5`);
